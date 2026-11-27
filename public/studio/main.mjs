@@ -50,7 +50,7 @@ function renderEditor(redraw=true){
   if(focusAction){const sibling=[...root.querySelectorAll('.editor-panel [data-action]')].find(x=>x.dataset.action===focusAction&&x.dataset.id===id&&!x.disabled);(sibling||(id&&root.querySelector(`.order-select[data-id="${id}"]`)))?.focus({preventScroll:true});}
   else if(field)root.querySelector(`.editor-panel [data-field="${field}"]`)?.focus({preventScroll:true});
 }
-function selectTopic(id){if(selected===id)return;selected=id;if(id&&mobile.matches){left=false;right=false;}renderEditor();}
+function selectTopic(id){if(selected===id)return;selected=id;if(id&&mobile.matches){left=false;right=false;}renderEditor(false);for(const card of canvas.world.querySelectorAll('.topic'))card.classList.toggle('selected',card.dataset.topic===id);}
 function change(fn){
   if(!p||readOnly)return;
   const before=structuredClone(p);try{fn(p);validatePresentation(p);}catch(e){Object.assign(p,before);toast(e.message);return;}
@@ -74,7 +74,10 @@ function presentAt(index,fly=true){
   step=Math.max(-1,Math.min(index,p.order.length-1));const topic=p.topics.find(t=>t.id===p.order[step]);
   canvas.draw(null,topic?.id??null);topic?canvas.toTopic(topic.id,fly):canvas.fit(fly);
   root.querySelector('.present-counter').textContent=topic?`${step+1} / ${p.order.length}`:`0 / ${p.order.length}`;
-  root.querySelector('[data-action="previous"]').disabled=step<0;root.querySelector('[data-action="next"]').disabled=step>=p.order.length-1;
+  const prev=root.querySelector('[data-action="previous"]'),next=root.querySelector('[data-action="next"]'),active=document.activeElement;
+  prev.disabled=step<0;next.disabled=step>=p.order.length-1;
+  if(active===prev&&prev.disabled)next.focus({preventScroll:true});
+  if(active===next&&next.disabled)prev.focus({preventScroll:true});
   updateNotes();
 }
 function updateNotes(){const notes=root.querySelector('.present-notes');notes.hidden=!showNotes;notes.innerHTML=`<b>Speaker notes</b>${esc(p.topics.find(t=>t.id===p.order[step])?.notes||'No notes for this view.')}`;root.querySelector('[data-action="present-notes"]').setAttribute('aria-pressed',showNotes);}
@@ -173,11 +176,32 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');
 document.addEventListener('submit',e=>{
   if(e.target.id!=='rename-form')return;e.preventDefault();const doc=items().find(x=>x.id===e.target.dataset.id),name=new FormData(e.target).get('title').trim();if(!name){toast('Enter a presentation title.');return;}doc.title=name;touch(doc);dialog.close();library();toast('Presentation renamed.');
 });
-root.addEventListener('input',e=>{if(e.target.id==='library-search'){lib.search=e.target.value;lib.menu=null;libraryResults(root,items(),lib);}});
+let fieldSession=null;
+const textFields=new Set(['p-title','p-subtitle','t-title','t-details','t-notes']);
+root.addEventListener('focusout',e=>{if(fieldSession===e.target)fieldSession=null;});
+root.addEventListener('input',e=>{
+  const target=e.target;
+  if(target.id==='library-search'){lib.search=target.value;lib.menu=null;libraryResults(root,items(),lib);return;}
+  const key=target.dataset.field;if(!textFields.has(key)||stage!=='editor'||e.isComposing)return;
+  const prop=key.slice(2),value=target.value,record=key.startsWith('p-')?p:p.topics.find(t=>t.id===selected);
+  if(!record||record[prop]===value||prop==='title'&&!value.trim())return;
+  if(fieldSession!==target){fieldSession=target;history.record(p);}
+  record[prop]=value;touch(p);
+  root.querySelector('[data-action="undo"]').disabled=false;root.querySelector('[data-action="redo"]').disabled=true;
+  if(key==='p-title')for(const title of root.querySelectorAll('[data-field="p-title"]')){if(title!==target)title.value=value;}
+  if(key==='t-title'){
+    const row=root.querySelector(`.order-line:has([data-id="${selected}"])`);
+    const select=row?.querySelector('.order-select');
+    if(select){select.querySelector('span:last-child').textContent=value;select.setAttribute('aria-label',`Select ${value}`);}
+    for(const dir of ['up','down']){const arrow=row?.querySelector(`[data-action="order-${dir}"]`);if(arrow){arrow.title=`Move ${value} ${dir}`;arrow.setAttribute('aria-label',arrow.title);}}
+  }
+  if(prop!=='notes')canvas.draw(selected);
+});
 root.addEventListener('change',e=>{
   if(e.target.id==='library-sort'){lib.sort=e.target.value;libraryResults(root,items(),lib);return;}
   const key=e.target.dataset.field;if(!key||stage!=='editor'||e.target.closest('dialog'))return;
   const value=e.target.value;if(key.endsWith('-title')&&!value.trim()){e.target.value=key==='p-title'?p.title:p.topics.find(t=>t.id===selected)?.title||'';toast('A title is required.');return;}
+  if(textFields.has(key)){e.target.dispatchEvent(new Event('input',{bubbles:true}));return;}
   change(d=>{const prop=key.slice(2);if(key.startsWith('p-'))d[prop]=value;else{const t=d.topics.find(x=>x.id===selected);if(!t)return;if(prop==='x'||prop==='y'){moveTopic(d,t.id,prop==='x'?Number(value):t.x,prop==='y'?Number(value):t.y);}else t[prop]=value;}});
 });
 importInput.addEventListener('change',async()=>{const f=importInput.files[0];importInput.value='';if(!f)return;
@@ -195,7 +219,7 @@ addEventListener('keydown',e=>{
   if(stage==='library'&&e.key==='Escape'&&lib.menu){const id=lib.menu;lib.menu=null;libraryResults(root,items(),lib);root.querySelector(`[data-action="menu"][data-id="${id}"]`)?.focus();return;}
   if(stage==='present'){
     if(e.key==='Escape'){e.preventDefault();readOnly?viewerLanding():editor(p,{fresh:false});return;}
-    if(e.target.closest?.('audio,video,.present-notes')||(e.key===' '&&e.target.closest?.('button')&&e.target.closest('button').dataset.action!=='next'))return;
+    if(e.target.closest?.('audio,video,.present-notes'))return;
     if(['ArrowRight','ArrowDown',' ','PageDown','ArrowLeft','ArrowUp','PageUp','Home','End'].includes(e.key)){e.preventDefault();presentAt(e.key==='Home'?-1:e.key==='End'?p.order.length-1:step+(['ArrowRight','ArrowDown',' ','PageDown'].includes(e.key)?1:-1));}return;
   }
   if(stage!=='editor')return;

@@ -26,6 +26,8 @@ export class Canvas {
       const attachment=t.file&&!this.readOnly?t.file:null;
       return `<button class="topic ${t.parentId?'child':''} ${t.id===selected?'selected':''}" data-topic="${t.id}" aria-label="${esc(t.title)}" ${hidden&&t.id!==focus?'hidden':''} style="left:${t.x}px;top:${t.y}px;width:${t.width}px;height:${t.height}px;${t.colour?`border-color:${t.colour}`:''}"><span class="topic-badge">${String(p.order.indexOf(t.id)+1).padStart(2,'0')}</span><h2>${esc(t.title)}</h2>${t.details?`<p>${esc(t.details)}</p>`:''}${attachment?attachment.type.startsWith('image/')?`<img class="topic-media" data-blob="${attachment.id}" alt="${esc(attachment.name)}" hidden>`:`<span class="topic-file">${esc(attachment.name)}</span>`:''}</button>`;
     }).join('')}`;
+    const intro=this.world.querySelector('.canvas-intro');
+    intro.style.top=`${Math.min(67,Math.min(...p.topics.map(t=>t.y))-intro.offsetHeight-24)}px`;
     this.loadImages();if(focusId)this.world.querySelector(`[data-topic="${focusId}"]`)?.focus({preventScroll:true});
   }
   loadImages(){for(const image of this.world.querySelectorAll('img[data-blob]'))fileURL(image.dataset.blob).then(url=>{if(url&&image.isConnected){image.src=url;image.hidden=false;}});}
@@ -33,9 +35,9 @@ export class Canvas {
   fit(fly=true){
     this.focused=null;this.el.querySelector('.focus-topic')?.remove();
     const p=this.p;const intro=this.world.querySelector('.canvas-intro');
-    const introWidth=Math.min(1250,Math.max(670,intro?.querySelector('h1')?.scrollWidth||0));
-    const x0=Math.min(77,...p.topics.map(t=>t.x)),y0=Math.min(52,...p.topics.map(t=>t.y));
-    const x1=Math.max(95+introWidth,...p.topics.map(t=>t.x+t.width)),y1=Math.max(260,67+(intro?.offsetHeight||0),...p.topics.map(t=>t.y+rectHeight(p,t)));
+    const introWidth=Math.min(1250,Math.max(400,intro?.offsetWidth||0)),introTop=intro?.offsetTop??67;
+    const x0=Math.min(77,...p.topics.map(t=>t.x)),y0=Math.min(introTop-15,...p.topics.map(t=>t.y));
+    const x1=Math.max(95+introWidth,...p.topics.map(t=>t.x+t.width)),y1=Math.max(260,introTop+(intro?.offsetHeight||0),...p.topics.map(t=>t.y+rectHeight(p,t)));
     const w=this.el.clientWidth,h=this.el.clientHeight,pad=Math.min(35,w*.09,h*.08),s=clamp(Math.min((w-pad*2)/(x1-x0),(h-pad*2)/(y1-y0),1.45),.08,3.2);
     this.camera={x:(w-(x0+x1)*s)/2,y:(h-(y0+y1)*s)/2,s};this.apply(fly);
   }
