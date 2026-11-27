@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f2ff">
+  <meta name="description" content="Make connected, zoomable presentations on one canvas. Your work is stored on this device by default.">
+  <title>Presentation workspace</title>
+  <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./studio/styles.css">
+  <link rel="stylesheet" href="./studio/studio-ui.css">
+  <link rel="stylesheet" href="./studio/print.css" media="print">
+  <script type="module" src="./studio/main.mjs"></script>
+</head>
+<body>
+  <div id="app"></div>
+  <main id="print-deck" class="print-deck"></main>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="toasts" role="status" aria-live="polite" aria-atomic="true"></div>
+  <input type="file" id="import-file" accept=".json,application/json" hidden>
+  <input type="file" id="attach-file" accept=".jpg,.jpeg,.png,.webp,.gif,.mp3,.wav,.ogg,.mp4,.webm,.pdf" hidden>
+  <noscript>This workspace needs JavaScript to create and view presentations.</noscript>
+</body>
+</html>

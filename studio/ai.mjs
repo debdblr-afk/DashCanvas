@@ -1,5 +1,6 @@
 import {addTopic,createPresentation,LIMIT,validatePresentation} from './model.mjs';
 import {button,esc,icon} from './ui.mjs';
+import {apiURL} from './routes.mjs';
 
 export const aiBadge=()=>`<span class="ai-badge" aria-label="AI-generated frame" title="AI-generated frame">${icon('spark')}AI</span>`;
 export const aiUnavailable='AI unavailable. You can still create and edit presentations manually.';
@@ -31,7 +32,7 @@ export function regenerateDialog(topic){
 }
 
 export async function aiRequest(input,signal){
-  const endpoint=new URL('./api/ai/deck',location.href);
+  const endpoint=apiURL('ai/deck');
   const options={cache:'no-store',redirect:'error',signal};
   if(input)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
   let response,data;

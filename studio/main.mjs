@@ -8,12 +8,16 @@ import {button,download,esc,filename,icon} from './ui.mjs';
 import {Online} from './online.mjs';
 import {FullscreenPresentation,renderFrameDetails} from './presentation.mjs';
 import {PresenterSession,mountPresenter} from './presenter.mjs';
-import {createShareLink,loadSharedDeck,shareDialog} from './share.mjs';
+import {createShareLink,loadSharedDeck,shareDialog,viewEvents} from './share.mjs';
+import {dashboardURL,openSharedURL} from './routes.mjs';
+import {printPresentation} from './print.mjs';
 import {AICreation,applyAIFrame,createAIPresentation} from './ai.mjs';
 const root=document.querySelector('#app'), dialog=document.querySelector('#dialog'), importInput=document.querySelector('#import-file'), fileInput=document.querySelector('#attach-file'), toasts=document.querySelector('#toasts');
 const mobile=matchMedia('(max-width:760px)'),params=new URLSearchParams(location.search);
 const presenterId=params.get('presenter'),sharedToken=new URLSearchParams(location.hash.slice(1)).get('shared');
-const readOnly=params.has('view')||sharedToken!==null||location.hash.startsWith('#view=');
+const openingShared=sharedToken!==null&&params.get('open')==='1'&&!params.has('view');
+const readOnly=!openingShared&&(params.has('view')||sharedToken!==null||location.hash.startsWith('#view='));
+let sharedQR=null,trackFrame=null,pendingShared=null;
 const store=readOnly||presenterId!==null?null:new LibraryStore();
 const lib={view:'all',search:'',sort:'updated',layout:'grid',category:'All',menu:null};
 let p=null,canvas=null,selected=null,history=new History(),left=!mobile.matches,right=!mobile.matches,stage='library',step=-1,fullscreen,presenter,sharedDeck,attachTarget=null,toastTimer,lastFocus=null;
@@ -62,7 +66,16 @@ function renderEditor(redraw=true){
   if(focusAction){const sibling=[...root.querySelectorAll('.editor-panel [data-action]')].find(x=>x.dataset.action===focusAction&&x.dataset.id===id&&!x.disabled);(sibling||(id&&root.querySelector(`.order-select[data-id="${id}"]`)))?.focus({preventScroll:true});}
   else if(field)root.querySelector(`.editor-panel [data-field="${field}"]`)?.focus({preventScroll:true});
 }
-function selectTopic(id){if(selected===id)return;selected=id;if(id&&mobile.matches){left=false;right=false;}renderEditor(false);for(const card of canvas.world.querySelectorAll('.topic'))card.classList.toggle('selected',card.dataset.topic===id);}
+function togglePanel(side){
+  const isLeft=side==='left';
+  if(isLeft){left=!left;if(left&&mobile.matches)right=false;}
+  else{right=!right;if(right&&mobile.matches)left=false;}
+  renderEditor(false);
+  if(!mobile.matches)return;
+  if(isLeft?left:right)root.querySelector(`${isLeft?'#outline-panel':'#inspector-panel'} .panel-dismiss`)?.focus();
+  else actionFocus(`toggle:${side}`);
+}
+function selectTopic(id){if(selected===id)return;selected=id;renderEditor(false);for(const card of canvas.world.querySelectorAll('.topic'))card.classList.toggle('selected',card.dataset.topic===id);}
 function change(fn){
   if(!p||readOnly)return;
   const before=structuredClone(p);try{fn(p);validatePresentation(p);}catch(e){Object.assign(p,before);toast(e.message);return;}
@@ -79,7 +92,7 @@ function addDocument(doc,open=true){
 function exportFile(doc){if(!doc)return;download(new Blob([encodePresentation(doc)],{type:'application/json'}),`${filename(doc.title)}.canvas.json`);toast('Presentation downloaded.');}
 function exportLibrary(){download(new Blob([JSON.stringify(store.current,null,2)],{type:'application/json'}),'canvas-library-backup.json');toast('Library backup downloaded.');}
 function startPresent(doc){
-  if(!doc)return;resetCanvas();stage='present';step=-1;p=doc;presentShell(root,p,readOnly);
+  if(!doc)return;resetCanvas();stage='present';step=-1;p=doc;presentShell(root,p,readOnly,{openURL:sharedToken!==null?openSharedURL(sharedToken).href:dashboardURL().href,qr:sharedQR});
   const mode=root.querySelector('.presentation-mode'),presenterButton=mode.querySelector('[data-action="presenter"]');
   fullscreen=new FullscreenPresentation(mode);
   if(presenterButton)presenter=new PresenterSession(()=>{
@@ -102,6 +115,7 @@ function presentAt(index,fly=true){
   if(active===prev&&prev.disabled)actionFocus(next.disabled?'overview':'next');
   if(active===next&&next.disabled)actionFocus(prev.disabled?'overview':'previous');
   presenter?.publish();
+  if(readOnly)trackFrame?.(step);
 }
 function togglePresenter(){
   if(!presenter)return;
@@ -176,8 +190,9 @@ async function handle(action,b){
   if(action==='ai-create'){ai?.open();return;}
   if(action==='ai-back'){ai?.back();return;}
   if(action==='import'){importInput.click();return;}
-  if(action==='viewer'){window.open('./?view=1','_blank','noopener');return;}
+  if(action==='viewer'){const url=dashboardURL();url.searchParams.set('view','1');window.open(url,'_blank','noopener');return;}
   if(action==='replay-shared'){startPresent(sharedDeck);return;}
+  if(action==='confirm-open-shared'&&pendingShared){addDocument(clonePresentation(pendingShared,{files:false}));pendingShared=null;dialog.close();actionFocus('add');return;}
   if(action==='view'||action==='all'){lib.view=b.dataset.view||'all';library();root.querySelector('.nav-button[aria-current]')?.focus();return;}
   if(action.startsWith('category:')){lib.category=action.slice(9);library();actionFocus(action);return;}
   if(action.startsWith('layout:')){lib.layout=action.slice(7);library();actionFocus(action);return;}
@@ -197,7 +212,10 @@ async function handle(action,b){
   if(action.startsWith('resolve:')){const old=p?.id;store.resolve(action==='resolve:copy',d=>clonePresentation(d,{title:`${d.title.slice(0,93)} (copy)`}));dialog.close();const match=action==='resolve:load'&&items().find(x=>x.id===old);match?editor(match):library();toast(action==='resolve:copy'?'Kept edits as copies.':'Loaded saved library.');return;}
   if(action==='online'){await online.open();return;}
   if(!p)return;
-  if(action==='export'){exportFile(p);return;}
+  if(action==='export'){show('Export presentation','<p>Download the original deck format to edit it again, or print one landscape page per frame. PDFs omit speaker notes; JSON does not embed attachment files.</p>',`${button('Download JSON','download','export-json')}${button('Print / Save PDF','file','export-pdf','primary',p.order.length?'':'disabled')}`);return;}
+  if(action==='export-json'){exportFile(p);return;}
+  if(action==='export-pdf'){dialog.close();await printPresentation(p);return;}
+  if(action==='viewer-qr'&&readOnly&&sharedQR){show('Scan to open this presentation',`<img class="share-qr" src="${esc(sharedQR)}" width="200" height="200" alt="QR code for this view-only presentation">`);return;}
   if(action==='share'){share();return;}
   if(action==='share-create')return publishLink(b);
   if(action==='share-copy')return copyLink();
@@ -217,7 +235,7 @@ async function handle(action,b){
   if(action==='download-attachment'){await downloadAttachment(fileTopic);return;}
   if(action==='confirm-attachment'){confirmAction('Remove attachment?',`“${fileTopic.file.name}” will be removed from this topic and its online copy, if saved.`, 'remove-attachment',`data-id="${id}"`);return;}
   if(action==='remove-attachment'){await dropAttachment(fileTopic);return;}
-  if(action.startsWith('toggle:')){if(action.endsWith('left')){left=!left;if(left&&mobile.matches)right=false;}else{right=!right;if(right&&mobile.matches)left=false;}renderEditor(false);return;}
+  if(action.startsWith('toggle:')){togglePanel(action.endsWith('left')?'left':'right');return;}
   if(action==='style'){show('Canvas style',`<div class="stack">${themes(p.theme)}</div>`);return;}
   if(action==='theme'){change(d=>d.theme=b.dataset.theme);canvas.fit();if(dialog.open)dialog.close();return;}
   if(action==='help'){show('Keyboard shortcuts','<ul><li>Space + drag: pan the canvas</li><li>Scroll or pinch: zoom around the pointer</li><li>Arrow keys: move topic by 10 (50 with Shift)</li><li>Enter on a topic: zoom to it</li><li>Delete: remove the selected topic with confirmation</li><li>0: fit all · Escape: deselect</li><li>Ctrl/Cmd + Z: undo · Ctrl/Cmd + Shift + Z or Y: redo</li></ul>');return;}
@@ -231,7 +249,7 @@ async function handle(action,b){
   }
   if(action==='delete-topic'){deleteSelection();return;}
   if(action==='do-delete-topic'){dialog.close();change(d=>{deleteTopic(d,selected);selected=null;});toast('Topic deleted.');return;}
-  if(action==='order-select'){selectTopic(id);canvas.toTopic(id);return;}
+  if(action==='order-select'){selectTopic(id);canvas.toTopic(id);if(mobile.matches&&left)togglePanel('left');return;}
   if(action==='order-up'||action==='order-down'){change(d=>{const i=d.order.indexOf(id),j=i+(action==='order-up'?-1:1);if(j>=0&&j<d.order.length)[d.order[i],d.order[j]]=[d.order[j],d.order[i]];});return;}
 }
 document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b){Promise.resolve(handle(b.dataset.action,b)).catch(err=>toast(err.message||'Something went wrong.'));return;}if(lib.menu&&!e.target.closest('.card-menu')){lib.menu=null;libraryResults(root,items(),lib);}});
@@ -291,16 +309,17 @@ addEventListener('keydown',e=>{
     if(['ArrowRight','ArrowDown',' ','PageDown','ArrowLeft','ArrowUp','PageUp','Home','End'].includes(e.key)){e.preventDefault();presentAt(e.key==='Home'?-1:e.key==='End'?p.order.length-1:step+(['ArrowRight','ArrowDown',' ','PageDown'].includes(e.key)?1:-1));}return;
   }
   if(stage!=='editor')return;
+  if(e.key==='Escape'&&mobile.matches&&(left||right)){e.preventDefault();togglePanel(left?'left':'right');return;}
   if(editing){if(e.key==='Enter'&&e.target.matches('input:not([type=color])'))e.target.blur();return;}
   const key=e.key.toLowerCase();
   if((e.ctrlKey||e.metaKey)&&['z','y'].includes(key)){e.preventDefault();replaceHistory(key==='y'||e.shiftKey);return;}
   const t=p.topics.find(x=>x.id===selected),d=e.shiftKey?50:10;
   if(e.key===' '){canvas.space=true;if(!e.target.closest?.('button'))e.preventDefault();}
-  if(e.key==='Escape'){selectTopic(null);if(mobile.matches){left=false;right=false;renderEditor(false);}return;}
+  if(e.key==='Escape'){selectTopic(null);return;}
   if(e.key==='0'){canvas.fit();return;}
   if(e.key==='Enter'&&e.target.dataset.topic){e.preventDefault();selectTopic(e.target.dataset.topic);canvas.toTopic(e.target.dataset.topic);return;}
   if(t&&e.key==='Delete'){e.preventDefault();deleteSelection();return;}
-  if(t&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();change(doc=>moveTopic(doc,t.id,t.x+(e.key==='ArrowLeft'?-d:e.key==='ArrowRight'?d:0),t.y+(e.key==='ArrowUp'?-d:e.key==='ArrowDown'?d:0)));}
+  if(t&&e.target.closest?.('.canvas')&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();change(doc=>moveTopic(doc,t.id,t.x+(e.key==='ArrowLeft'?-d:e.key==='ArrowRight'?d:0),t.y+(e.key==='ArrowUp'?-d:e.key==='ArrowDown'?d:0)));}
 });
 addEventListener('keyup',e=>{if(canvas&&e.key===' ')canvas.space=false;});
 addEventListener('blur',()=>{if(canvas)canvas.space=false;});
@@ -308,6 +327,15 @@ mobile.addEventListener('change',e=>{if(stage==='editor'){left=right=!e.matches;
 if(presenterId!==null){stage='presenter';mountPresenter(root,presenterId);}
 else if(readOnly){
   viewerLanding();
-  if(sharedToken!==null)loadSharedDeck(sharedToken).then(doc=>{sharedDeck=doc;startPresent(doc);}).catch(e=>viewerLanding(e.message));
+  if(sharedToken!==null)loadSharedDeck(sharedToken).then(({document:doc,qr})=>{sharedDeck=doc;sharedQR=qr;trackFrame=viewEvents(sharedToken,doc.order.length);startPresent(doc);}).catch(e=>viewerLanding(e.message));
   else if(location.hash.startsWith('#view=')){try{const raw=decodeURIComponent(location.hash.slice(6));startPresent(decodePresentation(raw));}catch{toast('The viewing link is not a valid presentation.');}}
-}else library();
+}else{
+  library();
+  if(openingShared){
+    window.history.replaceState(null,'',dashboardURL());
+    loadSharedDeck(sharedToken,{includeQR:false}).then(({document:doc})=>{
+      show('Open an editable copy?',`<p>Add a copy of “${esc(doc.title)}” to your library. Your changes won’t affect the shared presentation.</p>`,button('Add to library','copy','confirm-open-shared','primary'));
+      pendingShared=doc;
+    }).catch(e=>toast(e.message));
+  }else if(params.get('tab')==='templates'){lib.view='templates';library();}
+}

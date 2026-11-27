@@ -1,6 +1,7 @@
 import {LIMIT,bytes,checkOnline,sizeLabel,validatePresentation} from './model.mjs';
 import {getFile,putFile,invalidateFileURL} from './storage.mjs';
 import {button,download,esc} from './ui.mjs';
+import {apiURL} from './routes.mjs';
 const CHUNK=3_000_000,KEY='canvas-studio.online.v1';
 const validKey=key=>typeof key==='string'&&/^[a-f0-9]{64}$/.test(key);
 const makeKey=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
@@ -10,7 +11,7 @@ export class Online {
   remember(){try{localStorage.setItem(KEY,JSON.stringify({key:this.key,versions:this.versions}));}catch{}}
   ensureKey(){if(!this.key){this.key=makeKey();this.remember();}}
   async req(op,{params={},body,method='GET',plan}={}){
-    const url=new URL('./api/online',location.href);url.search=new URLSearchParams({op,...params});
+    const url=apiURL('online');url.search=new URLSearchParams({op,...params});
     const headers={'X-Canvas-Key':this.key||''};if(plan)headers['X-Canvas-Upload']=plan;if(body)headers['Content-Type']=body instanceof Blob?'application/octet-stream':'application/json';
     let res;try{res=await fetch(url,{method,headers,body:body instanceof Blob?body:body?JSON.stringify(body):undefined,cache:'no-store',redirect:'error'});}catch{throw new Error('Online saving is unavailable. Your local work is unchanged.');}
     if(res.ok&&op==='chunk-read')return res.blob();
