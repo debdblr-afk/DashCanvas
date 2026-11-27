@@ -1,0 +1,216 @@
+import {APP_NAME,LIMIT,History,createPresentation,clonePresentation,addTopic,duplicateTopic,deleteTopic,moveTopic,encodePresentation,decodePresentation,sizeLabel,uid,validatePresentation} from './model.mjs';
+import {TEMPLATES,fromTemplate} from './templates.mjs';
+import {LibraryStore,fileMetadata,putFile,getFile,removeFile,invalidateFileURL} from './storage.mjs';
+import {showLibrary,libraryResults,meter} from './library.mjs';
+import {Canvas} from './canvas.mjs';
+import {editorShell,editorPanels,presentShell,themes} from './editor.mjs';
+import {button,download,esc,filename,icon} from './ui.mjs';
+import {Online} from './online.mjs';
+const root=document.querySelector('#app'), dialog=document.querySelector('#dialog'), importInput=document.querySelector('#import-file'), fileInput=document.querySelector('#attach-file'), toasts=document.querySelector('#toasts');
+const mobile=matchMedia('(max-width:760px)');
+let readOnly=new URLSearchParams(location.search).has('view')||location.hash.startsWith('#view=');
+const store=readOnly?null:new LibraryStore();
+const lib={view:'all',search:'',sort:'updated',layout:'grid',category:'All',menu:null};
+let p=null,canvas=null,selected=null,history=new History(),left=!mobile.matches,right=!mobile.matches,stage='library',step=-1,showNotes=false,attachTarget=null,toastTimer,lastFocus=null;
+const online=new Online({show,toast,updateMeter,exportFile,getCurrent:()=>p,load:loadOnline,fileDialog:showFiles});
+const items=()=>store?.current.items||[];
+const label=()=>online.total===null?null:sizeLabel(online.total);
+const now=()=>new Date().toISOString();
+document.title=APP_NAME;
+function toast(text){clearTimeout(toastTimer);toasts.innerHTML=`<div class="toast">${icon('info')}<span>${esc(text)}</span></div>`;toastTimer=setTimeout(()=>toasts.replaceChildren(),3300);}
+function show(title,body,foot=''){
+  if(!dialog.open)lastFocus=document.activeElement;
+  dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2>${button('Close','close','dismiss','icon-only ghost')}</div><div class="dialog-body">${body}</div>${foot?`<div class="dialog-foot">${foot}</div>`:''}`;
+  if(!dialog.open)dialog.showModal();
+}
+dialog.addEventListener('close',()=>{if(lastFocus?.isConnected)lastFocus.focus();lastFocus=null;});
+function updateMeter(){const el=root.querySelector('.online-meter');if(el)el.outerHTML=meter(label());}
+function status(){
+  if(!store)return;
+  const context=store.status(),el=root.querySelector('.save-status');
+  if(el){el.innerHTML=`${icon(store.blocked?'info':'check')}<span>${esc(context)}</span>${store.blocked==='conflict'?button('Resolve','info','conflict','icon-only ghost'):''}`;el.toggleAttribute('data-alert',!!store.blocked);}
+  const note=root.querySelector('#library-notice');if(note)note.innerHTML=store.blocked?`<div class="notice" role="status">${store.blocked==='full'?'Local storage is full. Export your work before closing this page.':store.blocked==='damaged'?'Saved data is unreadable and has not been overwritten. New edits can only be downloaded.':'Another tab updated this library. Saving is paused.'} ${store.blocked==='conflict'?button('Resolve','info','conflict'):''}</div>`:'';
+  if(store.blocked==='conflict'&&store.pending){store.pending=false;conflict();}
+  if(store.blocked==='full'&&!status.warned){status.warned=true;toast('Local storage is full. Download your work before closing.');}else if(store.blocked!=='full')status.warned=false;
+}
+store?.addEventListener('status',status);
+function resetCanvas(){canvas?.destroy();canvas=null;}
+function library(){resetCanvas();stage='library';p=null;selected=null;lib.menu=null;showLibrary(root,items(),lib,label());status();}
+function editor(doc,{fresh=true}={}){
+  resetCanvas();stage='editor';p=doc;
+  if(fresh){selected=null;history=new History();left=!mobile.matches;right=!mobile.matches;}
+  editorShell(root,p,{left,right,onlineSize:label()});canvas=new Canvas(root.querySelector('.canvas'),p,{select:selectTopic,commit:recordDrag});renderEditor();status();
+}
+function renderEditor(redraw=true){
+  if(stage!=='editor')return;
+  const active=document.activeElement,focusAction=active?.closest('.editor-panel')?active.dataset.action:null,id=active?.dataset.id,field=active?.closest('.editor-panel')?active.dataset.field:null;
+  editorPanels(root,p,selected,history,{left,right});
+  const title=root.querySelector('.editor-title');if(title!==active)title.value=p.title;
+  canvas.p=p;if(redraw)canvas.draw(selected);
+  if(focusAction){const sibling=[...root.querySelectorAll('.editor-panel [data-action]')].find(x=>x.dataset.action===focusAction&&x.dataset.id===id&&!x.disabled);(sibling||(id&&root.querySelector(`.order-select[data-id="${id}"]`)))?.focus({preventScroll:true});}
+  else if(field)root.querySelector(`.editor-panel [data-field="${field}"]`)?.focus({preventScroll:true});
+}
+function selectTopic(id){if(selected===id)return;selected=id;if(id&&mobile.matches){left=false;right=false;}renderEditor();}
+function change(fn){
+  if(!p||readOnly)return;
+  const before=structuredClone(p);try{fn(p);validatePresentation(p);}catch(e){Object.assign(p,before);toast(e.message);return;}
+  if(JSON.stringify(before)===JSON.stringify(p))return;
+  history.record(before);touch(p);renderEditor();
+}
+function recordDrag(before){if(!p||JSON.stringify(before)===JSON.stringify(p))return;history.record(before);touch(p);renderEditor();}
+function touch(doc){doc.updated=now();store.change();}
+function replaceHistory(redo){const doc=redo?history.redo(p):history.undo(p);if(!doc)return;Object.assign(p,doc);if(!p.topics.some(t=>t.id===selected))selected=null;touch(p);renderEditor();}
+function addDocument(doc,open=true){
+  if(items().length>=LIMIT.presentations)throw new Error('Your library can hold up to 100 presentations.');
+  items().unshift(doc);store.change();if(open)editor(doc);else library();
+}
+function exportFile(doc){if(!doc)return;download(new Blob([encodePresentation(doc)],{type:'application/json'}),`${filename(doc.title)}.canvas.json`);toast('Presentation downloaded.');}
+function exportLibrary(){download(new Blob([JSON.stringify(store.current,null,2)],{type:'application/json'}),'canvas-library-backup.json');toast('Library backup downloaded.');}
+function startPresent(doc){
+  if(!doc)return;resetCanvas();stage='present';step=-1;showNotes=false;p=doc;presentShell(root,p,readOnly);
+  canvas=new Canvas(root.querySelector('.canvas'),p,{jump:id=>presentAt(p.order.indexOf(id))},true,readOnly);presentAt(-1,false);root.querySelector('[data-action="next"]')?.focus({preventScroll:true});
+}
+function presentAt(index,fly=true){
+  step=Math.max(-1,Math.min(index,p.order.length-1));const topic=p.topics.find(t=>t.id===p.order[step]);
+  canvas.draw(null,topic?.id??null);topic?canvas.toTopic(topic.id,fly):canvas.fit(fly);
+  root.querySelector('.present-counter').textContent=topic?`${step+1} / ${p.order.length}`:`0 / ${p.order.length}`;
+  root.querySelector('[data-action="previous"]').disabled=step<0;root.querySelector('[data-action="next"]').disabled=step>=p.order.length-1;
+  updateNotes();
+}
+function updateNotes(){const notes=root.querySelector('.present-notes');notes.hidden=!showNotes;notes.innerHTML=`<b>Speaker notes</b>${esc(p.topics.find(t=>t.id===p.order[step])?.notes||'No notes for this view.')}`;root.querySelector('[data-action="present-notes"]').setAttribute('aria-pressed',showNotes);}
+function viewerLanding(){resetCanvas();stage='viewer';p=null;root.innerHTML=`<main class="library-main"><section class="hero"><div><p class="eyebrow">Read-only viewer</p><h1>Open a presentation</h1><p>Choose a presentation file to start viewing. It won’t be added to your library.</p><br>${button('Open presentation file','file','import','primary')}</div></section></main>`;}
+function conflict(){
+  show('Another tab changed your library','<p>Autosave is paused. Keep your edits as separate presentations, download your work, or load what is already saved in this browser.</p>',`${button('Download my work','download','conflict-download')}${button('Load saved version',null,'resolve:load')}${button('Keep my edits as copies','copy','resolve:copy','primary')}`);
+}
+function confirmAction(title,body,action,attrs=''){show(title,`<p>${esc(body)}</p>`,`${button('Cancel',null,'dismiss')}${button('Delete','trash',action,'danger',attrs)}`);}
+function rename(doc){show('Rename presentation',`<form id="rename-form" data-id="${doc.id}"><label class="field">Presentation title<input name="title" required maxlength="100" value="${esc(doc.title)}" autofocus></label></form>`,`${button('Cancel',null,'dismiss')}<button class="btn primary" type="submit" form="rename-form">Save title</button>`);}
+function share(){show('Share this presentation','<p>Your work stays in this browser unless you explicitly save it online. Download the presentation or copy its JSON to share it. Attachments are stored separately and aren’t included in the JSON.</p><p>Recipients can open the JSON in the read-only viewer without adding it to their library.</p>',`${button('Open read-only viewer','play','viewer')}${button('Copy','copy','copy-json')}${button('Download file','download','export','primary')}`);}
+async function showFiles(id=selected){
+  const doc=p;if(!doc)return;
+  const all=doc.topics.filter(t=>t.file),total=[...new Map(all.map(t=>[t.file.id,t.file.size])).values()].reduce((v,n)=>v+n,0);
+  const line=t=>`<div class="file-line"><div><strong>${esc(t.title)}</strong><small>${t.file?`${esc(t.file.name)} · ${sizeLabel(t.file.size)}`:'No attachment'}</small></div><div class="row">${t.file?`${button('Download attachment','download','download-attachment','icon-only',`data-id="${t.id}"`)}${button('Remove attachment','trash','confirm-attachment','icon-only danger',`data-id="${t.id}"`)}`:''}${button(t.file?'Replace file':'Add file','upload','pick-attachment','',`data-id="${t.id}"`)}</div></div>`;
+  const order=[doc.topics.find(t=>t.id===id),...doc.order.map(v=>doc.topics.find(t=>t.id===v)&&v!==id?doc.topics.find(t=>t.id===v):null)].filter(Boolean);
+  show('Presentation files',`<p><b>${sizeLabel(total)} stored for this presentation.</b> Files live on this device. Add one image, audio clip, video or PDF per topic, up to 100 MB.</p><div class="file-list">${order.map(line).join('')||'<p>Add a topic before attaching a file.</p>'}</div>`,button('Done','check','dismiss','primary'));
+}
+async function getAttachment(t){const f=t?.file?await getFile(t.file.id):null;if(!f)throw new Error('This attachment is not on this device.');return f;}
+async function downloadAttachment(t){const f=await getAttachment(t);download(f.blob,f.name);}
+async function dropAttachment(t){
+  if(!t?.file)return;
+  const doc=p,old=t.file;
+  change(()=>{t.file=null;});
+  if(!items().some(d=>d.topics.some(x=>x.file?.id===old.id))){await removeFile(old.id);invalidateFileURL(old.id);if(p===doc)canvas?.draw(selected);}
+  try{await online.remove(doc,t.id,old.id);}catch{toast('Removed locally. Online removal failed; save online again to retry.');showFiles(t.id);return;}
+  toast('Attachment removed.');showFiles(t.id);
+}
+function loadOnline(doc,replacing){
+  validatePresentation(doc);
+  const local=items().find(x=>x.id===doc.id);
+  if(local&&!replacing)throw new Error('Confirm before replacing the local presentation.');
+  if(local){items()[items().indexOf(local)]=doc;store.change();editor(doc);}
+  else addDocument(doc);
+  dialog.close();toast('Online copy loaded.');
+}
+function deleteSelection(){if(selected){const t=p.topics.find(x=>x.id===selected);confirmAction('Delete topic?',`“${t.title}” and its subtopics will be removed. You can undo this change.`, 'do-delete-topic');}}
+function actionFocus(action){root.querySelector(`[data-action="${action}"]`)?.focus({preventScroll:true});}
+async function handle(action,b){
+  const id=b.dataset.id,doc=id?items().find(x=>x.id===id):p;
+  if(action.startsWith('online-'))return online.action(action,b);
+  if(action==='dismiss'){dialog.close();return;}
+  if(action==='import'){importInput.click();return;}
+  if(action==='viewer'){window.open('./?view=1','_blank','noopener');return;}
+  if(action==='view'||action==='all'){lib.view=b.dataset.view||'all';library();root.querySelector('.nav-button[aria-current]')?.focus();return;}
+  if(action.startsWith('category:')){lib.category=action.slice(9);library();actionFocus(action);return;}
+  if(action.startsWith('layout:')){lib.layout=action.slice(7);library();actionFocus(action);return;}
+  if(action==='clear-search'){lib.search='';library();root.querySelector('#library-search')?.focus();return;}
+  if(action==='new'){addDocument(createPresentation());root.querySelector('.editor-title')?.select();return;}
+  if(action.startsWith('template:')){addDocument(fromTemplate(TEMPLATES[+action.split(':')[1]]));return;}
+  if(action==='open'){editor(doc);actionFocus('add');return;}
+  if(action==='back'){store.flush();library();return;}
+  if(action==='star'){doc.starred=!doc.starred;store.change();library();root.querySelector(`[data-action="star"][data-id="${id}"]`)?.focus();toast(doc.starred?'Starred presentation.':'Star removed.');return;}
+  if(action==='menu'){lib.menu=lib.menu===id?null:id;libraryResults(root,items(),lib);const next=lib.menu?root.querySelector('.card-menu button'):root.querySelector(`[data-action="menu"][data-id="${id}"]`);next?.focus();return;}
+  if(action==='rename'){rename(doc);return;}
+  if(action==='duplicate'){addDocument(clonePresentation(doc,{title:`${doc.title.slice(0,93)} (copy)`}),false);toast('Presentation duplicated.');return;}
+  if(action==='delete'){confirmAction('Delete presentation?',`“${doc.title}” will be removed from this library. Download a copy first if you want to keep it.`, 'do-delete',`data-id="${id}"`);return;}
+  if(action==='do-delete'){items().splice(items().indexOf(doc),1);store.change();dialog.close();library();toast('Presentation deleted.');return;}
+  if(action==='conflict'){conflict();return;}
+  if(action==='conflict-download'){p?exportFile(p):exportLibrary();return;}
+  if(action.startsWith('resolve:')){const old=p?.id;store.resolve(action==='resolve:copy',d=>clonePresentation(d,{title:`${d.title.slice(0,93)} (copy)`}));dialog.close();const match=action==='resolve:load'&&items().find(x=>x.id===old);match?editor(match):library();toast(action==='resolve:copy'?'Kept edits as copies.':'Loaded saved library.');return;}
+  if(action==='online'){await online.open();return;}
+  if(!p)return;
+  if(action==='export'){exportFile(p);return;}
+  if(action==='share'){share();return;}
+  if(action==='copy-json'){await navigator.clipboard.writeText(encodePresentation(p));toast('Presentation JSON copied.');return;}
+  if(action==='present'){startPresent(p);return;}
+  if(stage==='present'){
+    if(action==='exit-present'){readOnly?viewerLanding():editor(p,{fresh:false});}
+    if(action==='previous')presentAt(step-1);if(action==='next')presentAt(step+1);if(action==='overview')presentAt(-1);
+    if(action==='present-notes'){showNotes=!showNotes;updateNotes();}return;
+  }
+  if(action==='files'){showFiles(id);return;}
+  const topic=p.topics.find(t=>t.id===selected),fileTopic=p.topics.find(t=>t.id===id);
+  if(action==='pick-attachment'){attachTarget={p:p.id,t:id};fileInput.click();return;}
+  if(action==='download-attachment'){await downloadAttachment(fileTopic);return;}
+  if(action==='confirm-attachment'){confirmAction('Remove attachment?',`“${fileTopic.file.name}” will be removed from this topic and its online copy, if saved.`, 'remove-attachment',`data-id="${id}"`);return;}
+  if(action==='remove-attachment'){await dropAttachment(fileTopic);return;}
+  if(action.startsWith('toggle:')){if(action.endsWith('left')){left=!left;if(left&&mobile.matches)right=false;}else{right=!right;if(right&&mobile.matches)left=false;}renderEditor(false);return;}
+  if(action==='style'){show('Canvas style',`<div class="stack">${themes(p.theme)}</div>`);return;}
+  if(action==='theme'){change(d=>d.theme=b.dataset.theme);canvas.fit();if(dialog.open)dialog.close();return;}
+  if(action==='help'){show('Keyboard shortcuts','<ul><li>Space + drag: pan the canvas</li><li>Scroll or pinch: zoom around the pointer</li><li>Arrow keys: move topic by 10 (50 with Shift)</li><li>Enter on a topic: zoom to it</li><li>Delete: remove the selected topic with confirmation</li><li>0: fit all · Escape: deselect</li><li>Ctrl/Cmd + Z: undo · Ctrl/Cmd + Shift + Z or Y: redo</li></ul>');return;}
+  if(action==='fit'){selectTopic(null);canvas.fit();return;}
+  if(action==='zoom-in'||action==='zoom-out'){canvas.zoom(action==='zoom-in'?1.25:.8);return;}
+  if(action==='zoom-topic'&&topic){canvas.toTopic(topic.id);return;}
+  if(action==='undo'||action==='redo'){replaceHistory(action==='redo');return;}
+  if(action==='add'||action==='add-child'||action==='duplicate-topic'){
+    let created;change(d=>{created=action==='duplicate-topic'?duplicateTopic(d,selected):addTopic(d,action==='add-child'?selected:null);if(created)selected=created.id;});
+    if(created){if(!mobile.matches){right=true;renderEditor(false);}canvas.fit();toast(action==='duplicate-topic'?'Topic duplicated.':'Topic added.');}return;
+  }
+  if(action==='delete-topic'){deleteSelection();return;}
+  if(action==='do-delete-topic'){dialog.close();change(d=>{deleteTopic(d,selected);selected=null;});toast('Topic deleted.');return;}
+  if(action==='order-select'){selectTopic(id);canvas.toTopic(id);return;}
+  if(action==='order-up'||action==='order-down'){change(d=>{const i=d.order.indexOf(id),j=i+(action==='order-up'?-1:1);if(j>=0&&j<d.order.length)[d.order[i],d.order[j]]=[d.order[j],d.order[i]];});return;}
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b){Promise.resolve(handle(b.dataset.action,b)).catch(err=>toast(err.message||'Something went wrong.'));return;}if(lib.menu&&!e.target.closest('.card-menu')){lib.menu=null;libraryResults(root,items(),lib);}});
+document.addEventListener('submit',e=>{
+  if(e.target.id!=='rename-form')return;e.preventDefault();const doc=items().find(x=>x.id===e.target.dataset.id),name=new FormData(e.target).get('title').trim();if(!name){toast('Enter a presentation title.');return;}doc.title=name;touch(doc);dialog.close();library();toast('Presentation renamed.');
+});
+root.addEventListener('input',e=>{if(e.target.id==='library-search'){lib.search=e.target.value;lib.menu=null;libraryResults(root,items(),lib);}});
+root.addEventListener('change',e=>{
+  if(e.target.id==='library-sort'){lib.sort=e.target.value;libraryResults(root,items(),lib);return;}
+  const key=e.target.dataset.field;if(!key||stage!=='editor'||e.target.closest('dialog'))return;
+  const value=e.target.value;if(key.endsWith('-title')&&!value.trim()){e.target.value=key==='p-title'?p.title:p.topics.find(t=>t.id===selected)?.title||'';toast('A title is required.');return;}
+  change(d=>{const prop=key.slice(2);if(key.startsWith('p-'))d[prop]=value;else{const t=d.topics.find(x=>x.id===selected);if(!t)return;if(prop==='x'||prop==='y'){moveTopic(d,t.id,prop==='x'?Number(value):t.x,prop==='y'?Number(value):t.y);}else t[prop]=value;}});
+});
+importInput.addEventListener('change',async()=>{const f=importInput.files[0];importInput.value='';if(!f)return;
+  try{if(f.size>LIMIT.import)throw new Error('Presentation files must be 2 MB or smaller.');const doc=decodePresentation(await f.text());if(readOnly){startPresent(doc);return;}addDocument(clonePresentation(doc,{files:false}));toast('Presentation imported.');}catch(e){show('Could not import file',`<p>${esc(e.message)}</p>`,button('OK','check','dismiss','primary'));}
+});
+fileInput.addEventListener('change',async()=>{const file=fileInput.files[0],target=attachTarget;fileInput.value='';if(!file||!p||p.id!==target?.p)return;
+  try{const meta=fileMetadata(file),doc=p,id=target.t,t=doc.topics.find(x=>x.id===id);if(!t)return;const previous=t.file;await putFile(meta,file.slice(0,file.size,meta.type));if(p!==doc||!doc.topics.includes(t))return;
+    change(()=>t.file=meta);if(previous&&!items().some(d=>d.topics.some(x=>x.file?.id===previous.id))){await removeFile(previous.id);invalidateFileURL(previous.id);}showFiles(id);toast('Attachment saved on this device.');
+  }catch(e){show('Could not add attachment',`<p>${esc(file.size>LIMIT.file?'Choose a file that is 100 MB or smaller.':e.message)}</p>`,button('OK','check','dismiss','primary'));}
+});
+addEventListener('keydown',e=>{
+  if(e.isComposing||e.keyCode===229)return;
+  const editing=e.target.matches?.('input,textarea,select,[contenteditable]');
+  if(dialog.open)return;
+  if(stage==='library'&&e.key==='Escape'&&lib.menu){const id=lib.menu;lib.menu=null;libraryResults(root,items(),lib);root.querySelector(`[data-action="menu"][data-id="${id}"]`)?.focus();return;}
+  if(stage==='present'){
+    if(e.key==='Escape'){e.preventDefault();readOnly?viewerLanding():editor(p,{fresh:false});return;}
+    if(e.target.closest?.('audio,video,.present-notes')||(e.key===' '&&e.target.closest?.('button')&&e.target.closest('button').dataset.action!=='next'))return;
+    if(['ArrowRight','ArrowDown',' ','PageDown','ArrowLeft','ArrowUp','PageUp','Home','End'].includes(e.key)){e.preventDefault();presentAt(e.key==='Home'?-1:e.key==='End'?p.order.length-1:step+(['ArrowRight','ArrowDown',' ','PageDown'].includes(e.key)?1:-1));}return;
+  }
+  if(stage!=='editor')return;
+  if(editing){if(e.key==='Enter'&&e.target.matches('input:not([type=color])'))e.target.blur();return;}
+  const key=e.key.toLowerCase();
+  if((e.ctrlKey||e.metaKey)&&['z','y'].includes(key)){e.preventDefault();replaceHistory(key==='y'||e.shiftKey);return;}
+  const t=p.topics.find(x=>x.id===selected),d=e.shiftKey?50:10;
+  if(e.key===' '){canvas.space=true;if(!e.target.closest?.('button'))e.preventDefault();}
+  if(e.key==='Escape'){selectTopic(null);if(mobile.matches){left=false;right=false;renderEditor(false);}return;}
+  if(e.key==='0'){canvas.fit();return;}
+  if(e.key==='Enter'&&e.target.dataset.topic){e.preventDefault();selectTopic(e.target.dataset.topic);canvas.toTopic(e.target.dataset.topic);return;}
+  if(t&&e.key==='Delete'){e.preventDefault();deleteSelection();return;}
+  if(t&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();change(doc=>moveTopic(doc,t.id,t.x+(e.key==='ArrowLeft'?-d:e.key==='ArrowRight'?d:0),t.y+(e.key==='ArrowUp'?-d:e.key==='ArrowDown'?d:0)));}
+});
+addEventListener('keyup',e=>{if(canvas&&e.key===' ')canvas.space=false;});
+addEventListener('blur',()=>{if(canvas)canvas.space=false;});
+mobile.addEventListener('change',e=>{if(stage==='editor'){left=right=!e.matches;renderEditor(false);canvas.fit(false);}});
+if(readOnly){viewerLanding();if(location.hash.startsWith('#view=')){try{const raw=decodeURIComponent(location.hash.slice(6));startPresent(decodePresentation(raw));}catch{toast('The viewing link is not a valid presentation.');}}}else library();
