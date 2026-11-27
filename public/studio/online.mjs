@@ -8,6 +8,7 @@ export class Online {
   total=null; items=[]; key=null; versions={}; pending=null; blockedFiles=[]; saving=false;
   constructor(ui){this.ui=ui;try{const saved=JSON.parse(localStorage.getItem(KEY)||'null');if(validKey(saved?.key)){this.key=saved.key;this.versions=saved.versions||{};}}catch{}}
   remember(){try{localStorage.setItem(KEY,JSON.stringify({key:this.key,versions:this.versions}));}catch{}}
+  ensureKey(){if(!this.key){this.key=makeKey();this.remember();}}
   async req(op,{params={},body,method='GET',plan}={}){
     const url=new URL('./api/online',location.href);url.search=new URLSearchParams({op,...params});
     const headers={'X-Canvas-Key':this.key||''};if(plan)headers['X-Canvas-Upload']=plan;if(body)headers['Content-Type']=body instanceof Blob?'application/octet-stream':'application/json';

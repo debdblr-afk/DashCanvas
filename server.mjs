@@ -15,6 +15,7 @@ createServer(async (req,res)=>{
   if(prefix&&!path.startsWith(`${prefix}/`)){res.writeHead(404).end('Not found');return;}
   path=path.slice(prefix.length);
   if(path==='/api/online'){await online(req,res);return;}
+  if(path==='/api/ai/deck'){const {default:deck}=await import('./api/ai/deck.mjs');await deck(req,res);return;}
   if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return;}
   if(path.endsWith('/'))path+='index.html';
   const file=resolve(root,`.${path}`),type=mime[extname(file)];

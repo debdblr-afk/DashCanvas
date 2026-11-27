@@ -2,6 +2,7 @@ import {createHash,createHmac,timingSafeEqual,randomUUID} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
 import {Readable} from 'node:stream';
 import pg from 'pg';
+import QRCode from 'qrcode';
 import {drizzle} from 'drizzle-orm/node-postgres';
 import {pgTable,text,integer,jsonb,bigint,primaryKey} from 'drizzle-orm/pg-core';
 import {and,eq} from 'drizzle-orm';
@@ -15,11 +16,14 @@ const fail=(status,message,extra={})=>{throw Object.assign(new Error(message),{s
 const limited='This file cannot be saved because of storage restrictions. Download it and keep it offline.';
 const signed=(data)=>{const payload=Buffer.from(JSON.stringify(data)).toString('base64url');return `${payload}.${mac(payload).toString('base64url')}`;};
 const mac=(text)=>createHmac('sha256',process.env.STUDIO_SIGNING_SECRET||process.env.DATABASE_URL).update('canvas-v1\0').update(text).digest();
-function verify(token,kind){
+function readSigned(token){
   if(typeof token!=='string'||token.length>50000||!/^[-\w]+\.[-\w]+$/.test(token))fail(400,'Invalid upload authorization.');
   const [payload,sig]=token.split('.'), h=Buffer.from(sig,'base64url'),expected=mac(payload);
   if(h.length!==expected.length||!timingSafeEqual(h,expected))fail(400,'Invalid upload authorization.');
-  const data=JSON.parse(Buffer.from(payload,'base64url').toString());
+  return JSON.parse(Buffer.from(payload,'base64url').toString());
+}
+function verify(token,kind){
+  const data=readSigned(token);
   if(data.kind!==kind||data.expires<Date.now())fail(400,'Upload authorization expired. Save again.');
   return data;
 }
@@ -50,15 +54,53 @@ const versionCheck=(row,version)=>{if((row?.version||0)!==version)fail(409,'Onli
 const measure=(doc,files)=>bytes(JSON.stringify(doc))+Object.values(files).reduce((a,f)=>a+f.meta.size,0);
 const strip=(doc,excluded)=>({...doc,topics:doc.topics.map(t=>t.file&&excluded.has(t.file.id)?{...t,file:null}:t)});
 const removePaths=async paths=>{if(paths.length)await del(paths);};
+const notShared=()=>fail(404,'Shared presentation not found.');
+async function readSharedDeck(req,res){
+  methods(req,'GET');
+  const token=req.headers['x-canvas-share'];
+  if(typeof token!=='string'||token.length>512)notShared();
+  let data;
+  try{data=readSigned(token);}catch{notShared();}
+  if(data?.kind!=='share'||!validId(data.id)||!/^share:[a-f0-9]{64}$/.test(data.workspace))notShared();
+  const [row]=await connect().select({document:copies.document}).from(copies).where(and(eq(copies.workspace,data.workspace),eq(copies.id,data.id))).limit(1);
+  if(!row)notShared();
+  return reply(res,200,row);
+}
+async function publishSharedDeck(req,res,workspace){
+  methods(req,'POST');
+  const {p,base}=await readBody(req,LIMIT.import,true)||{};
+  try{validatePresentation(p);}catch(e){fail(400,e.message);}
+  let url;
+  try{if(typeof base!=='string'||base.length>512)throw new Error();url=new URL(base);}catch{fail(400,'Invalid share link address.');}
+  if(!['https:','http:'].includes(url.protocol)||url.username||url.password||!url.pathname.endsWith('/')||(req.headers.origin&&req.headers.origin!==url.origin))fail(400,'Invalid share link address.');
+  const document={...p,starred:false,topics:p.topics.map(t=>({...t,notes:'',file:null}))};
+  const json=JSON.stringify(document);
+  // Keep link snapshots outside every private workspace, without changing the existing storage schema.
+  const shared=`share:${workspace}`,id=mac(`share\0${workspace}\0${json}`).toString('base64url');
+  const db=connect();
+  const [existing]=await db.select({id:copies.id}).from(copies).where(and(eq(copies.workspace,shared),eq(copies.id,id))).limit(1);
+  if(!existing){
+    const owned=await db.select({id:copies.id}).from(copies).where(eq(copies.workspace,shared)).limit(LIMIT.presentations);
+    if(owned.length>=LIMIT.presentations)fail(413,'This workspace has reached its 100 share-link limit.');
+  }
+  url.search='?view=1';
+  url.hash=`shared=${signed({kind:'share',workspace:shared,id})}`;
+  const qr=await QRCode.toDataURL(url.href,{errorCorrectionLevel:'M',width:400});
+  if(!existing)await db.insert(copies).values({workspace:shared,id,version:1,document,files:{},backup:null,size:bytes(json)}).onConflictDoNothing();
+  return reply(res,200,{url:url.href,qr});
+}
 export default async function online(req,res){
   res.setHeader('Cache-Control','no-store');
   res.setHeader('X-Content-Type-Options','nosniff');
   try{
     const {searchParams:q}=endpoint(req),op=q.get('op'), id=q.get('id'),file=q.get('file');
     if(!process.env.DATABASE_URL)fail(503,'Online saving is not configured on this host. Your local work is unchanged.');
+    if(op==='share-load'){await readSharedDeck(req,res);return;}
     if(process.env.STUDIO_HOST_SECRET&&req.headers['x-canvas-host']!==process.env.STUDIO_HOST_SECRET)fail(403,'Your host has not authorized online access.');
     const key=req.headers['x-canvas-key'];if(typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))fail(403,'An online workspace access key is required.');
-    const workspace=createHash('sha256').update(key).digest('hex'), db=connect();
+    const workspace=createHash('sha256').update(key).digest('hex');
+    if(op==='share-create'){await publishSharedDeck(req,res,workspace);return;}
+    const db=connect();
     const scope=pid=>and(eq(copies.workspace,workspace),eq(copies.id,pid));
     const lookup=async pid=>(await db.select().from(copies).where(scope(pid)).limit(1))[0];
     if(op==='list'){

@@ -24,7 +24,7 @@ export function validatePresentation(p){
   check(Array.isArray(p.topics) && p.topics.length<=LIMIT.topics && Array.isArray(p.order) && p.order.length===p.topics.length,'Invalid topic or order count.');
   const index=new Map(), children=new Map(), fileIds=new Map();
   for (const t of p.topics){
-    check(exact(t,['id','title','details','notes','x','y','width','height','parentId','colour','file']) && validId(t.id) && !index.has(t.id) && titleOK(t.title) && txt(t.details,LIMIT.details) && txt(t.notes,LIMIT.notes) && [t.x,t.y].every(v=>Number.isInteger(v)&&v>=0&&v<=LIMIT.position) && (t.parentId===null || validId(t.parentId)) && t.width===(t.parentId===null?400:145) && t.height===(t.parentId===null?280:95) && (t.colour===null || (typeof t.colour==='string' && /^#[0-9a-fA-F]{6}$/.test(t.colour))),'Invalid topic field.');
+    check(exact(t,['id','title','details','notes','x','y','width','height','parentId','colour','file','aiGenerated']) && (!Object.hasOwn(t,'aiGenerated')||t.aiGenerated===true) && validId(t.id) && !index.has(t.id) && titleOK(t.title) && txt(t.details,LIMIT.details) && txt(t.notes,LIMIT.notes) && [t.x,t.y].every(v=>Number.isInteger(v)&&v>=0&&v<=LIMIT.position) && (t.parentId===null || validId(t.parentId)) && t.width===(t.parentId===null?400:145) && t.height===(t.parentId===null?280:95) && (t.colour===null || (typeof t.colour==='string' && /^#[0-9a-fA-F]{6}$/.test(t.colour))),'Invalid topic field.');
     if(t.file!==undefined && t.file!==null){
       const f=validateFile(t.file),prev=fileIds.get(f.id);
       check(!prev||prev.name===f.name&&prev.type===f.type&&prev.size===f.size,'Attachment metadata must match for the same file ID.');fileIds.set(f.id,f);
@@ -92,8 +92,8 @@ export function duplicateTopic(p,id){
   const children=p.topics.filter(t=>t.parentId===id);
   check(p.topics.length+children.length+1<=LIMIT.topics,'A presentation can have up to 60 topics.');
   const copy=addTopic(p,original.parentId,`${original.title.slice(0,93)} (copy)`,original.details,original.notes);
-  copy.colour=original.colour; copy.file=original.file;
-  for(const t of children){const child=addTopic(p,copy.id,t.title,t.details,t.notes);child.colour=t.colour;child.file=t.file;}
+  copy.colour=original.colour; copy.file=original.file;if(original.aiGenerated)copy.aiGenerated=true;
+  for(const t of children){const child=addTopic(p,copy.id,t.title,t.details,t.notes);child.colour=t.colour;child.file=t.file;if(t.aiGenerated)child.aiGenerated=true;}
   return copy;
 }
 export function deleteTopic(p,id){
