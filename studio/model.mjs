@@ -8,7 +8,7 @@ export const uid = () => crypto.randomUUID();
 export const clamp = (n,min,max) => Math.max(min,Math.min(n,max));
 export const sizeLabel = (size) => size >= MB ? `${+(size/MB).toFixed(1)} MB` : size >= 1000 ? `${+(size/1000).toFixed(1)} KB` : `${size} B`;
 export const fileType = (name) => Object.hasOwn(MEDIA,name.split('.').pop().toLowerCase()) ? MEDIA[name.split('.').pop().toLowerCase()] : undefined;
-export const validId = (s) => typeof s === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(s);
+export const validId = (s) => typeof s === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(s) && !Object.hasOwn(Object.prototype,s);
 const object = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 const exact = (o, fields) => object(o) && Object.keys(o).every(k=>fields.includes(k));
 const txt = (s,n) => typeof s==='string' && s.length<=n;
@@ -22,10 +22,13 @@ export function validateFile(f){
 export function validatePresentation(p){
   check(exact(p,['id','title','subtitle','theme','starred','created','updated','topics','order']) && validId(p.id) && titleOK(p.title) && txt(p.subtitle,LIMIT.subtitle) && Object.hasOwn(THEMES,p.theme) && typeof p.starred==='boolean' && dateOK(p.created) && dateOK(p.updated) && p.updated>=p.created,'Invalid presentation information.');
   check(Array.isArray(p.topics) && p.topics.length<=LIMIT.topics && Array.isArray(p.order) && p.order.length===p.topics.length,'Invalid topic or order count.');
-  const index=new Map(), children=new Map();
+  const index=new Map(), children=new Map(), fileIds=new Map();
   for (const t of p.topics){
     check(exact(t,['id','title','details','notes','x','y','width','height','parentId','colour','file']) && validId(t.id) && !index.has(t.id) && titleOK(t.title) && txt(t.details,LIMIT.details) && txt(t.notes,LIMIT.notes) && [t.x,t.y].every(v=>Number.isInteger(v)&&v>=0&&v<=LIMIT.position) && (t.parentId===null || validId(t.parentId)) && t.width===(t.parentId===null?400:145) && t.height===(t.parentId===null?280:95) && (t.colour===null || (typeof t.colour==='string' && /^#[0-9a-fA-F]{6}$/.test(t.colour))),'Invalid topic field.');
-    if(t.file!==undefined && t.file!==null) validateFile(t.file);
+    if(t.file!==undefined && t.file!==null){
+      const f=validateFile(t.file),prev=fileIds.get(f.id);
+      check(!prev||prev.name===f.name&&prev.type===f.type&&prev.size===f.size,'Attachment metadata must match for the same file ID.');fileIds.set(f.id,f);
+    }
     index.set(t.id,t);
   }
   for (const t of p.topics) if(t.parentId!==null){
@@ -61,8 +64,9 @@ export function addTopic(p,parentId=null,title=parentId?'New subtopic':'New topi
   const siblings=p.topics.filter(t=>t.parentId===parentId);
   check(!parent || siblings.length<LIMIT.children,'A topic can have up to two subtopics.');
   let i=0;
-  if(!parent) while (siblings.some(t=>t.x===95+(i%3)*480 && t.y===275+Math.floor(i/3)*340)) i++;
-  const t={id:uid(),title,details,notes,x:parent?clamp(parent.x+(siblings.some(c=>c.x>=parent.x+180)?34:siblings.length?204:34),0,5000):95+(i%3)*480,y:parent?clamp(parent.y+158,0,5000):Math.min(5000,275+Math.floor(i/3)*340),width:parent?145:400,height:parent?95:280,parentId,colour:null,file:null};
+  const gridX=i=>95+(i%3)*480,gridY=i=>275+Math.floor(i/3)*248;
+  if(!parent) while (siblings.some(t=>t.x===gridX(i) && t.y===gridY(i))) i++;
+  const t={id:uid(),title,details,notes,x:parent?clamp(parent.x+(siblings.some(c=>c.x>=parent.x+180)?34:siblings.length?204:34),0,5000):gridX(i),y:parent?clamp(parent.y+158,0,5000):gridY(i),width:parent?145:400,height:parent?95:280,parentId,colour:null,file:null};
   p.topics.push(t); p.order.push(t.id); return t;
 }
 export function clonePresentation(p,{ title=p.title, files=true }={}){
@@ -76,8 +80,11 @@ export function moveTopic(p,id,x,y){
   const node=p.topics.find(t=>t.id===id); if(!node) return;
   const group=[node,...p.topics.filter(t=>t.parentId===id)];
   const parent=p.topics.find(t=>t.id===node.parentId);
-  const dx=clamp(Math.round(x)-node.x,parent?Math.max(-node.x,parent.x+8-node.x):-Math.min(...group.map(t=>t.x)),parent?Math.min(5000-node.x,parent.x+parent.width-node.width-8-node.x):5000-Math.max(...group.map(t=>t.x)));
-  const dy=clamp(Math.round(y)-node.y,parent?Math.max(-node.y,parent.y+140-node.y):-Math.min(...group.map(t=>t.y)),parent?Math.min(5000-node.y,parent.y+parent.height-node.height-8-node.y):5000-Math.max(...group.map(t=>t.y)));
+  const minX=parent?Math.min(5000,parent.x+8)-node.x:-Math.min(...group.map(t=>t.x));
+  const minY=parent?Math.min(5000,parent.y+140)-node.y:-Math.min(...group.map(t=>t.y));
+  const maxX=parent?Math.min(5000,parent.x+parent.width-node.width-8)-node.x:5000-Math.max(...group.map(t=>t.x));
+  const maxY=parent?Math.min(5000,parent.y+parent.height-node.height-8)-node.y:5000-Math.max(...group.map(t=>t.y));
+  const dx=clamp(Math.round(x)-node.x,minX,maxX),dy=clamp(Math.round(y)-node.y,minY,maxY);
   for(const t of group){t.x+=dx;t.y+=dy;}
 }
 export function duplicateTopic(p,id){
