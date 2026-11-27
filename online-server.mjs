@@ -55,24 +55,49 @@ const measure=(doc,files)=>bytes(JSON.stringify(doc))+Object.values(files).reduc
 const strip=(doc,excluded)=>({...doc,topics:doc.topics.map(t=>t.file&&excluded.has(t.file.id)?{...t,file:null}:t)});
 const removePaths=async paths=>{if(paths.length)await del(paths);};
 const notShared=()=>fail(404,'Shared presentation not found.');
-async function readSharedDeck(req,res){
-  methods(req,'GET');
-  const token=req.headers['x-canvas-share'];
+async function sharedSnapshot(token){
   if(typeof token!=='string'||token.length>512)notShared();
   let data;
   try{data=readSigned(token);}catch{notShared();}
   if(data?.kind!=='share'||!validId(data.id)||!/^share:[a-f0-9]{64}$/.test(data.workspace))notShared();
   const [row]=await connect().select({document:copies.document}).from(copies).where(and(eq(copies.workspace,data.workspace),eq(copies.id,data.id))).limit(1);
   if(!row)notShared();
-  return reply(res,200,row);
+  return {...row,id:data.id};
+}
+function shareAddress(base,req){
+  let url;
+  try{if(typeof base!=='string'||base.length>512)throw new Error();url=new URL(base);}catch{fail(400,'Invalid share link address.');}
+  if(!['https:','http:'].includes(url.protocol)||url.username||url.password||!/(?:^|\/)(?:dashboard)?$/.test(url.pathname)||(req.headers.origin&&req.headers.origin!==url.origin))fail(400,'Invalid share link address.');
+  return url;
+}
+async function shareQR(url,token){
+  url.search='?view=1';url.hash=new URLSearchParams({shared:token});
+  return QRCode.toDataURL(url.href,{errorCorrectionLevel:'M',width:400});
+}
+async function readSharedDeck(req,res){
+  methods(req,'GET');
+  const token=req.headers['x-canvas-share'],base=endpoint(req).searchParams.get('base');
+  const {document}=await sharedSnapshot(token);
+  const qr=base?await shareQR(shareAddress(base,req),token):null;
+  return reply(res,200,{document,qr});
+}
+async function recordViewEvent(req,res){
+  methods(req,'POST');
+  if(req.headers['sec-fetch-site']==='cross-site')fail(403,'Invalid event origin.');
+  const {event,frame}=await readBody(req,256,true)||{};
+  if(!['opened','frame_reached','completed'].includes(event)||(event==='frame_reached'?!Number.isInteger(frame)||frame<1:frame!==undefined))fail(400,'Invalid view event.');
+  const {document,id}=await sharedSnapshot(req.headers['x-canvas-share']);
+  const total=document.order.length;
+  if(event==='frame_reached'&&frame>total||event==='completed'&&!total)fail(400,'Invalid view event.');
+  const snapshot=createHash('sha256').update(id).digest('hex').slice(0,24);
+  console.info(JSON.stringify({source:'canvas-viewer',event,snapshot,...(event==='frame_reached'?{frame}:{})}));
+  res.statusCode=204;res.end();
 }
 async function publishSharedDeck(req,res,workspace){
   methods(req,'POST');
   const {p,base}=await readBody(req,LIMIT.import,true)||{};
   try{validatePresentation(p);}catch(e){fail(400,e.message);}
-  let url;
-  try{if(typeof base!=='string'||base.length>512)throw new Error();url=new URL(base);}catch{fail(400,'Invalid share link address.');}
-  if(!['https:','http:'].includes(url.protocol)||url.username||url.password||!url.pathname.endsWith('/')||(req.headers.origin&&req.headers.origin!==url.origin))fail(400,'Invalid share link address.');
+  const url=shareAddress(base,req);
   const document={...p,starred:false,topics:p.topics.map(t=>({...t,notes:'',file:null}))};
   const json=JSON.stringify(document);
   // Keep link snapshots outside every private workspace, without changing the existing storage schema.
@@ -83,9 +108,7 @@ async function publishSharedDeck(req,res,workspace){
     const owned=await db.select({id:copies.id}).from(copies).where(eq(copies.workspace,shared)).limit(LIMIT.presentations);
     if(owned.length>=LIMIT.presentations)fail(413,'This workspace has reached its 100 share-link limit.');
   }
-  url.search='?view=1';
-  url.hash=`shared=${signed({kind:'share',workspace:shared,id})}`;
-  const qr=await QRCode.toDataURL(url.href,{errorCorrectionLevel:'M',width:400});
+  const qr=await shareQR(url,signed({kind:'share',workspace:shared,id}));
   if(!existing)await db.insert(copies).values({workspace:shared,id,version:1,document,files:{},backup:null,size:bytes(json)}).onConflictDoNothing();
   return reply(res,200,{url:url.href,qr});
 }
@@ -96,6 +119,7 @@ export default async function online(req,res){
     const {searchParams:q}=endpoint(req),op=q.get('op'), id=q.get('id'),file=q.get('file');
     if(!process.env.DATABASE_URL)fail(503,'Online saving is not configured on this host. Your local work is unchanged.');
     if(op==='share-load'){await readSharedDeck(req,res);return;}
+    if(op==='view-event'){await recordViewEvent(req,res);return;}
     if(process.env.STUDIO_HOST_SECRET&&req.headers['x-canvas-host']!==process.env.STUDIO_HOST_SECRET)fail(403,'Your host has not authorized online access.');
     const key=req.headers['x-canvas-key'];if(typeof key!=='string'||!/^[a-f0-9]{64}$/.test(key))fail(403,'An online workspace access key is required.');
     const workspace=createHash('sha256').update(key).digest('hex');

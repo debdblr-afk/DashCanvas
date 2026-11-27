@@ -36,6 +36,7 @@ export class FullscreenPresentation {
     document.addEventListener('fullscreenchange',()=>this.update(),{signal});
     mode.addEventListener('pointermove',()=>this.reveal(),{signal});
     mode.addEventListener('pointerdown',()=>this.reveal(),{signal});
+    mode.addEventListener('focusin',()=>this.reveal(),{signal});
   }
   get active(){return document.fullscreenElement===this.mode;}
   update(){
@@ -47,7 +48,7 @@ export class FullscreenPresentation {
   reveal(){
     clearTimeout(this.idleTimer);
     this.mode.classList.remove('chrome-idle');
-    if(this.active)this.idleTimer=setTimeout(()=>{
+    if(this.active&&matchMedia('(hover: hover) and (pointer: fine)').matches&&!matchMedia('(prefers-reduced-motion: reduce)').matches)this.idleTimer=setTimeout(()=>{
       const active=document.activeElement;
       if(active?.closest('.present-top,.present-nav')&&!active.matches(':focus-visible'))this.mode.querySelector('.canvas').focus({preventScroll:true});
       this.mode.classList.add('chrome-idle');

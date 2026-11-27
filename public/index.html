@@ -3,19 +3,59 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f8f5">
-  <meta name="description" content="Make connected, zoomable presentations on one canvas. Your work is stored on this device by default.">
-  <title>Presentation workspace</title>
+  <meta name="theme-color" content="#f5f2ff">
+  <meta name="description" content="Build zoomable presentations on one canvas. Map your ideas, guide your audience, and share a view-only link.">
+  <title>Canvas Studio — Give your ideas room to move</title>
   <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
+  <script src="./studio/legacy-route.mjs" type="module"></script>
   <link rel="stylesheet" href="./studio/styles.css">
-  <script type="module" src="./studio/main.mjs"></script>
+  <link rel="stylesheet" href="./studio/studio-ui.css">
+  <link rel="stylesheet" href="./studio/landing.css">
+  <script src="./studio/landing.mjs" type="module"></script>
 </head>
-<body>
-  <div id="app"></div>
-  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
-  <div id="toasts" role="status" aria-live="polite" aria-atomic="true"></div>
-  <input type="file" id="import-file" accept=".json,application/json" hidden>
-  <input type="file" id="attach-file" accept=".jpg,.jpeg,.png,.webp,.gif,.mp3,.wav,.ogg,.mp4,.webm,.pdf" hidden>
-  <noscript>This workspace needs JavaScript to create and view presentations.</noscript>
+<body class="marketing">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="site-shell site-header-inner">
+      <a class="site-brand" href="./" aria-label="Canvas Studio home"><img src="./studio/mark.svg" alt="" width="32" height="32"> Canvas<span>Studio</span></a>
+      <nav aria-label="Main navigation"><a href="#how">How it works</a><a href="#features">Features</a><a href="#templates">Templates</a></nav>
+      <a class="site-button site-button-dark" href="./dashboard">Open studio <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main id="main">
+    <section class="site-hero site-shell" aria-labelledby="hero-title">
+      <div class="site-hero-copy">
+        <p class="site-kicker"><span aria-hidden="true"></span> A zoomable presentation studio</p>
+        <h1 id="hero-title">Give your ideas<br> room to <em>move.</em></h1>
+        <p class="site-lede">Build on one canvas instead of a stack of slides. Zoom from the big picture into the details, then bring everyone back together.</p>
+        <div class="site-actions"><a class="site-button site-button-acid" href="./dashboard">Start creating <span aria-hidden="true">↗</span></a><a class="site-text-link" href="#demo">Try the demo <span aria-hidden="true">↓</span></a></div>
+        <p class="site-note">No account needed to start.</p>
+      </div>
+      <figure class="live-demo" id="demo" aria-labelledby="demo-title">
+        <div class="demo-titlebar"><div class="demo-lights" aria-hidden="true"><i></i><i></i><i></i></div><strong id="demo-title">The idea map</strong><span class="demo-tag"><i></i> Live canvas</span></div>
+        <div class="canvas demo-canvas" aria-label="Sample presentation canvas"><div class="world"></div></div>
+        <figcaption class="demo-footer"><div class="demo-caption"><span class="demo-indicator" aria-hidden="true"></span><div><small>NOW VIEWING</small><strong data-demo-label>Overview</strong></div></div><div class="demo-controls" aria-label="Demo controls"><button type="button" data-demo="back" aria-label="Previous demo frame">←</button><button type="button" data-demo="toggle" aria-label="Pause demo">Pause</button><button type="button" data-demo="next" aria-label="Next demo frame">→</button></div></figcaption>
+      </figure>
+    </section>
+    <section class="site-band" id="how" aria-labelledby="how-title"><div class="site-shell section-inner">
+      <div class="section-intro"><p class="site-kicker">01 / The workflow</p><h2 id="how-title">From thought to talk.</h2><p>Three steps, one canvas.</p></div>
+      <ol class="steps-grid"><li><span>01</span><h3>Map your ideas</h3><p>Start with a blank canvas or a template. Place related ideas near each other, then add subtopics for the details.</p></li><li><span>02</span><h3>Set the path</h3><p>Arrange frames in the outline to choose where your audience goes next. Add speaker notes for cues only you can see.</p></li><li><span>03</span><h3>Take it live</h3><p>Present from the canvas, send a read-only link, or print the frames as a PDF.</p></li></ol>
+    </div></section>
+    <section class="site-shell section-inner" id="features" aria-labelledby="features-title">
+      <div class="section-intro"><p class="site-kicker">02 / Inside the studio</p><h2 id="features-title">More than a slide deck.</h2></div>
+      <div class="feature-grid" data-features></div>
+    </section>
+    <section class="site-band" id="templates" aria-labelledby="templates-title"><div class="site-shell section-inner">
+      <div class="section-intro"><p class="site-kicker">03 / Skip the blank page</p><h2 id="templates-title">Start with a structure.</h2><p>Pick a starting point, then make it yours.</p></div>
+      <div class="templates-grid" data-templates></div>
+      <a class="site-button site-button-dark section-action" href="./dashboard?tab=templates">Browse all templates <span aria-hidden="true">↗</span></a>
+    </div></section>
+    <section class="site-shell section-inner faq-grid" id="faq" aria-labelledby="faq-title">
+      <div class="section-intro"><p class="site-kicker">04 / Good to know</p><h2 id="faq-title">A few answers.</h2></div>
+      <div class="faq-items"><details><summary>Do I need an account?</summary><p>No. Create and edit presentations on this device right away. Anyone with a shared link can watch without signing in.</p></details><details><summary>Where are my presentations stored?</summary><p>Decks are saved on this device by default. You can save an online copy separately when online storage is available.</p></details><details><summary>What can I export?</summary><p>Download a deck as JSON to import it again later, or use Print / Save PDF to save one landscape page per frame. JSON exports don’t include attachment files.</p></details><details><summary>Are my speaker notes included in shared links?</summary><p>No. Read-only links share a snapshot without your speaker notes or attachments. Later edits don’t change that snapshot.</p></details></div>
+    </section>
+    <section class="site-shell"><div class="site-cta"><div><p class="site-kicker">The canvas is yours</p><h2>What will you zoom into?</h2></div><a class="site-button site-button-dark" href="./dashboard">Open studio <span aria-hidden="true">↗</span></a></div></section>
+  </main>
+  <footer class="site-shell site-footer"><a class="site-brand" href="./"><img src="./studio/mark.svg" alt="" width="32" height="32"> Canvas<span>Studio</span></a><a href="#faq">FAQ</a><a href="./dashboard">Dashboard ↗</a></footer>
 </body>
 </html>

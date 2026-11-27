@@ -1,6 +1,8 @@
 {
   "framework": null,
   "outputDirectory": "public",
+  "trailingSlash": false,
+  "rewrites": [{"source": "/dashboard", "destination": "/dashboard.html"}],
   "functions": {"api/ai/deck.mjs": {"maxDuration": 60}},
   "headers": [
     {"source": "/(.*)", "headers": [

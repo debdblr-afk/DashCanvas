@@ -8,11 +8,16 @@ export class Canvas {
   constructor(el,p,callbacks={},present=false,readOnly=false){
     this.el=el;this.world=el.querySelector('.world');this.p=p;this.callbacks=callbacks;this.present=present;this.readOnly=readOnly;
     const signal=this.ac.signal;
-    el.addEventListener('wheel',e=>{e.preventDefault();if(!this.present)this.zoom(Math.exp(-e.deltaY*(e.deltaMode===1?.035:.0017)),e.clientX,e.clientY);},{passive:false,signal});
+    el.addEventListener('wheel',e=>{if(this.present)return;e.preventDefault();this.zoom(Math.exp(-e.deltaY*(e.deltaMode===1?.035:.0017)),e.clientX,e.clientY);},{passive:false,signal});
     el.addEventListener('pointerdown',e=>this.down(e),{signal});el.addEventListener('pointermove',e=>this.move(e),{signal});
     for(const name of ['pointerup','pointercancel','lostpointercapture'])el.addEventListener(name,e=>this.up(e),{signal});
     el.addEventListener('click',e=>{const card=e.target.closest('.topic');if(this.suppress||!card)return;this.present?callbacks.jump?.(card.dataset.topic):callbacks.select?.(card.dataset.topic);},{signal});
     el.addEventListener('dblclick',e=>{const card=e.target.closest('.topic');if(card&&!this.present)this.toTopic(card.dataset.topic,true);},{signal});
+    el.addEventListener('focusin',e=>{
+      const card=e.target.closest('.topic');if(!card?.matches(':focus-visible'))return;
+      const rect=card.getBoundingClientRect(),area=el.getBoundingClientRect();
+      if(rect.left<area.left||rect.top<area.top||rect.right>area.right||rect.bottom>area.bottom)this.toTopic(card.dataset.topic,false);
+    },{signal});
     this.observer=new ResizeObserver(()=>{if(!el.clientWidth||!el.clientHeight)return;if(!this.initialized||(this.present&&(el.clientWidth!==this.viewport?.[0]||el.clientHeight!==this.viewport?.[1]))){this.initialized=true;this.focused?this.toTopic(this.focused,false):this.fit(false);}});
     this.observer.observe(el);
   }
@@ -23,17 +28,18 @@ export class Canvas {
     const ordered=p.order.map(id=>p.topics.find(t=>t.id===id)).filter(Boolean),main=ordered.filter(t=>!t.parentId);
     const hidden=p.theme==='Dark circles'&&this.present&&p.topics.find(t=>t.id===focus)?.parentId;
     const line=(a,b)=>{const forward=b.x>=a.x,x=a.x+(forward?a.width:0),tx=b.x+(forward?0:b.width),y=a.y+rectHeight(p,a)/2,ty=b.y+rectHeight(p,b)/2,delta=Math.max(70,Math.abs(tx-x)*.55)*(forward?1:-1);return `M${x} ${y} C${x+delta} ${y} ${tx-delta} ${ty} ${tx} ${ty}`;};
-    this.world.innerHTML=`<div class="canvas-intro" ${hidden?'hidden':''}><div class="eyebrow">Presentation overview</div><h1>${esc(p.title)}</h1><p>${esc(p.subtitle)}</p></div><svg class="canvas-lines" aria-hidden="true" ${hidden?'hidden':''}><path class="connections" d="${main.slice(1).map((b,i)=>line(main[i],b)).join(' ')}" fill="none" stroke="var(--canvas-accent)" stroke-opacity=".54" stroke-width="3" stroke-dasharray="9 11"/></svg>${[...main,...ordered.filter(t=>t.parentId)].map(t=>{
+    const heading=this.el.classList.contains('demo-canvas')?'h2':'h1';
+    this.world.innerHTML=`<div class="canvas-intro" ${hidden?'hidden':''}><div class="eyebrow">Presentation overview</div><${heading} class="canvas-heading">${esc(p.title)}</${heading}><p>${esc(p.subtitle)}</p></div><svg class="canvas-lines" aria-hidden="true" ${hidden?'hidden':''}><path class="connections" d="${main.slice(1).map((b,i)=>line(main[i],b)).join(' ')}" fill="none" stroke="var(--canvas-accent)" stroke-opacity=".54" stroke-width="3" stroke-dasharray="9 11"/></svg>${[...main,...ordered.filter(t=>t.parentId)].map(t=>{
       const current=this.present&&t.id===focus;
       const attachment=t.file&&!this.readOnly&&!current?t.file:null;
-      return `<button class="topic ${t.parentId?'child':''} ${t.id===selected?'selected':''} ${current?'current-frame':''}" data-topic="${t.id}" aria-label="${esc(t.title)}${!this.present&&t.aiGenerated?', AI-generated frame':''}" ${current?'aria-current="step"':this.present&&focus?'tabindex="-1"':''} ${hidden&&!current?'hidden':''} style="left:${t.x}px;top:${t.y}px;width:${t.width}px;height:${t.height}px;${t.colour?`border-color:${t.colour}`:''}"><span class="topic-badge">${String(p.order.indexOf(t.id)+1).padStart(2,'0')}</span>${!this.present&&t.aiGenerated?aiBadge():''}<h2>${esc(t.title)}</h2>${t.details&&!current?`<p>${esc(t.details)}</p>`:''}${attachment?attachment.type.startsWith('image/')?`<img class="topic-media" data-blob="${attachment.id}" alt="${esc(attachment.name)}" hidden>`:`<span class="topic-file">${esc(attachment.name)}</span>`:''}</button>`;
+      return `<button class="topic ${t.parentId?'child':''} ${t.id===selected?'selected':''} ${current?'current-frame':''}" data-topic="${t.id}" aria-label="${esc(t.title)}${!this.present&&t.aiGenerated?', AI-generated frame':''}" ${current?'aria-current="step"':this.present&&focus?'tabindex="-1"':''} ${hidden&&!current?'hidden':''} style="left:${t.x}px;top:${t.y}px;width:${t.width}px;height:${t.height}px;${t.colour?`border-color:${t.colour}`:''}"><span class="topic-badge">${String(p.order.indexOf(t.id)+1).padStart(2,'0')}</span>${!this.present&&t.aiGenerated?aiBadge():''}<h2>${esc(t.title)}</h2>${t.details&&(!current||this.el.classList.contains('demo-canvas'))?`<p>${esc(t.details)}</p>`:''}${attachment?attachment.type.startsWith('image/')?`<img class="topic-media" data-blob="${attachment.id}" alt="${esc(attachment.name)}" hidden>`:`<span class="topic-file">${esc(attachment.name)}</span>`:''}</button>`;
     }).join('')}`;
     const intro=this.world.querySelector('.canvas-intro');
     intro.style.top=`${Math.min(67,Math.min(...p.topics.map(t=>t.y))-intro.offsetHeight-24)}px`;
     this.loadImages();if(focusId)(this.world.querySelector(`[data-topic="${this.present&&focus?focus:focusId}"]`))?.focus({preventScroll:true});
   }
   loadImages(){for(const image of this.world.querySelectorAll('img[data-blob]'))fileURL(image.dataset.blob).then(url=>{if(url&&image.isConnected){image.src=url;image.hidden=false;}});}
-  apply(fly=false){this.world.classList.toggle('fly',fly);const {x,y,s}=this.camera;this.world.style.transform=`translate(${x}px, ${y}px) scale(${s})`;const value=this.el.querySelector('.zoom-value');if(value)value.textContent=`${Math.round(s*100)}%`;}
+  apply(fly=false){this.world.classList.toggle('fly',fly&&!matchMedia('(prefers-reduced-motion: reduce)').matches);const {x,y,s}=this.camera;this.world.style.transform=`translate(${x}px, ${y}px) scale(${s})`;const value=this.el.querySelector('.zoom-value');if(value)value.textContent=`${Math.round(s*100)}%`;}
   fit(fly=true){
     this.focused=null;
     const p=this.p;const intro=this.world.querySelector('.canvas-intro');
@@ -54,10 +60,10 @@ export class Canvas {
   zoom(factor,x,y){const r=this.el.getBoundingClientRect(),px=x===undefined?r.width/2:x-r.left,py=y===undefined?r.height/2:y-r.top;
     const s=clamp(this.camera.s*factor,.08,3.2),ratio=s/this.camera.s;this.camera={s,x:px-(px-this.camera.x)*ratio,y:py-(py-this.camera.y)*ratio};this.apply();}
   down(e){
-    if(this.present||e.button>0||e.target.closest('.canvas-controls'))return;
+    if(e.button>0||e.target.closest('.canvas-controls')||(this.present&&e.pointerType==='mouse'))return;
     this.pointers.set(e.pointerId,[e.clientX,e.clientY]);
     if(this.pointers.size===2){const [a,b]=this.pointers.values();if(this.gesture?.moved&&this.gesture.before)this.callbacks.commit?.(this.gesture.before);this.gesture={distance:Math.hypot(a[0]-b[0],a[1]-b[1]),mid:[(a[0]+b[0])/2,(a[1]+b[1])/2],moved:true};return;}
-    const card=e.target.closest('.topic'),t=card&&!this.space?this.p.topics.find(t=>t.id===card.dataset.topic):null;
+    const card=e.target.closest('.topic'),t=card&&!this.space&&!this.present?this.p.topics.find(t=>t.id===card.dataset.topic):null;
     this.gesture={start:[e.clientX,e.clientY],pointer:e.pointerId,t,card,blank:!card,x:t?.x??this.camera.x,y:t?.y??this.camera.y,moved:false};
   }
   move(e){

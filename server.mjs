@@ -17,7 +17,9 @@ createServer(async (req,res)=>{
   if(path==='/api/online'){await online(req,res);return;}
   if(path==='/api/ai/deck'){const {default:deck}=await import('./api/ai/deck.mjs');await deck(req,res);return;}
   if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return;}
-  if(path.endsWith('/'))path+='index.html';
+  if(path==='/dashboard/'){res.writeHead(308,{Location:`${prefix}/dashboard${new URL(req.url,'http://localhost').search}`}).end();return;}
+  if(path==='/dashboard')path='/dashboard.html';
+  else if(path.endsWith('/'))path+='index.html';
   const file=resolve(root,`.${path}`),type=mime[extname(file)];
   if(!file.startsWith(root+sep)||!type){res.writeHead(404).end('Not found');return;}
   try{const info=await stat(file);if(!info.isFile())throw new Error();res.writeHead(200,{'Content-Type':type,'Content-Length':info.size,'Cache-Control':'no-cache'});if(req.method==='HEAD')res.end();else createReadStream(file).pipe(res);}catch{res.writeHead(404).end('Not found');}

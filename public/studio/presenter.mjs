@@ -1,5 +1,6 @@
 import {uid} from './model.mjs';
 import {button,themeStyle} from './ui.mjs';
+import {dashboardURL} from './routes.mjs';
 
 const channelName=id=>`canvas-studio:presenter:${id}`;
 const clock=new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',second:'2-digit'});
@@ -14,7 +15,7 @@ export class PresenterSession {
   toggle(){
     if(this.channel){this.close();return false;}
     if(!('BroadcastChannel' in window))throw new Error('Presenter view is not supported in this browser.');
-    const id=uid(),url=new URL('./',location.href);
+    const id=uid(),url=dashboardURL();
     url.searchParams.set('presenter',id);
     this.channel=new BroadcastChannel(channelName(id));
     this.channel.onmessage=({data})=>{
