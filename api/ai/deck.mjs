@@ -24,7 +24,7 @@ let active=0;
 function reserve(req){
   const now=Date.now();
   for(const [key,bucket] of buckets)if(bucket.until<=now)buckets.delete(key);
-  const ip=String((process.env.VERCEL?req.headers['x-real-ip']:null)||req.socket?.remoteAddress||'unknown').slice(0,128);
+  const ip=String(req.headers['x-real-ip']||req.socket?.remoteAddress||'unknown').slice(0,128);
   const bucket=buckets.get(ip)||{remaining:10,until:now+60_000};
   if(!bucket.remaining||active>=8||(!buckets.has(ip)&&buckets.size>=1000))return false;
   bucket.remaining--;buckets.set(ip,bucket);active++;return true;

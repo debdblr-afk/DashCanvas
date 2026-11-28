@@ -6,7 +6,6 @@ import QRCode from 'qrcode';
 import {drizzle} from 'drizzle-orm/node-postgres';
 import {pgTable,text,integer,jsonb,bigint,primaryKey} from 'drizzle-orm/pg-core';
 import {and,eq} from 'drizzle-orm';
-import {put,get,del} from '@vercel/blob';
 import {LIMIT,bytes,validId,validatePresentation,checkOnline} from './public/studio/model.mjs';
 const copies=pgTable('canvas_studio_copies',{workspace:text('workspace_hash').notNull(),id:text('presentation_id').notNull(),version:integer('version').notNull(),document:jsonb('document').notNull(),files:jsonb('files').notNull(),backup:jsonb('backup'),size:bigint('stored_bytes',{mode:'number'}).notNull()},t=>[primaryKey({columns:[t.workspace,t.id]})]);
 const CHUNK=3_000_000;
@@ -53,7 +52,7 @@ const keysUsed=m=>Object.values(m||{}).flatMap(f=>f.parts);
 const versionCheck=(row,version)=>{if((row?.version||0)!==version)fail(409,'Online copy changed.',{version:row?.version||0});};
 const measure=(doc,files)=>bytes(JSON.stringify(doc))+Object.values(files).reduce((a,f)=>a+f.meta.size,0);
 const strip=(doc,excluded)=>({...doc,topics:doc.topics.map(t=>t.file&&excluded.has(t.file.id)?{...t,file:null}:t)});
-const removePaths=async paths=>{if(paths.length)await del(paths);};
+const removePaths=async paths=>{if(paths.length)return;};
 const notShared=()=>fail(404,'Shared presentation not found.');
 async function sharedSnapshot(token){
   if(typeof token!=='string'||token.length>512)notShared();
@@ -134,17 +133,11 @@ export default async function online(req,res){
     if(op==='prepare'){
       methods(req,'POST');const {p,version}=await readBody(req,LIMIT.onlineDocument,true)||{};const attachments=inspectDoc(p),row=await lookup(p.id);versionCheck(row,integerParam(version));
       const existing=[],allow={};for(const [id,meta] of attachments){const saved=row?.files[id]?.meta;if(saved&&saved.size===meta.size&&saved.name===meta.name&&saved.type===meta.type)existing.push(id);else allow[id]=meta.size;}
-      if(Object.keys(allow).length&&!process.env.BLOB_READ_WRITE_TOKEN)fail(503,'Private file storage is unavailable on this host. Your local file has not changed.');
+      if(Object.keys(allow).length)fail(503,'Private file storage is unavailable on this host. Your local file has not changed.');
       return reply(res,200,{files:existing,plan:signed({kind:'plan',workspace,id:p.id,version,allow,nonce:randomUUID(),expires:Date.now()+30*60*1000})});
     }
     if(op==='chunk-write'){
-      methods(req,'POST');ids(id,file);if(!process.env.BLOB_READ_WRITE_TOKEN)fail(503,'Private file storage is unavailable.');
-      const plan=verify(req.headers['x-canvas-upload'],'plan');if(plan.workspace!==workspace||plan.id!==id||!Object.hasOwn(plan.allow,file))fail(403,'This upload is not authorized.');
-      const total=plan.allow[file],index=integerParam(q.get('index'));if(total>LIMIT.online||index>=Math.ceil(total/CHUNK))fail(413,limited);
-      const expected=Math.min(CHUNK,total-index*CHUNK),b=await readBody(req,expected);if(b.length!==expected)fail(400,'Incorrect attachment chunk size.');
-      const path=`canvas/${workspace}/${id}/${plan.nonce}/${file}/${index}`;
-      await put(path,b,{access:'private',contentType:'application/octet-stream',allowOverwrite:true,addRandomSuffix:false});
-      return reply(res,200,{receipt:signed({kind:'part',workspace,id,file,index,total,size:b.length,path,version:plan.version,expires:plan.expires})});
+      methods(req,'POST');ids(id,file);fail(503,'Private file storage is unavailable.');
     }
     if(op==='save'){
       methods(req,'POST');const body=await readBody(req,LIMIT.onlineDocument+220000,true);const {p,version,receipts}=body||{};const attachments=inspectDoc(p),prev=await lookup(p.id);versionCheck(prev,integerParam(version));
@@ -180,8 +173,7 @@ export default async function online(req,res){
       methods(req,'GET');ids(id);const r=await lookup(id);if(!r)fail(404,'Online copy not found.');
       if(op==='load')return reply(res,200,{document:r.document,version:r.version});
       ids(file);versionCheck(r,integerParam(q.get('version')));const index=integerParam(q.get('index')),path=r.files[file]?.parts[index];if(!path)fail(404,'Attachment not found.');
-      const data=await get(path,{access:'private'});if(!data?.stream)fail(404,'Attachment not found.');
-      res.setHeader('Content-Type','application/octet-stream');res.statusCode=200;await pipeline(Readable.fromWeb(data.stream),res);return;
+      fail(503,'Private file storage is unavailable.');
     }
     fail(404,'Online action not found.');
   }catch(e){

@@ -11,8 +11,6 @@
   "dependencies": {
     "@ai-sdk/openai": "^4.0.125",
     "@base-ui/react": "^1.5.0",
-    "@vercel/analytics": "1.6.1",
-    "@vercel/blob": "^2.9.0",
     "ai": "^7.0.183",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
