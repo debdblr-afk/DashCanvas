@@ -1,11 +1,23 @@
 import {fileURL} from './storage.mjs';
 import {esc} from './ui.mjs';
+import {renderChartSVG,renderMapSVG} from './charts.mjs';
+import {renderActivityCard} from './activities.mjs';
 
-export function renderFrameDetails(panel,topic,readOnly){
+export function renderFrameDetails(panel,topic,readOnly,activities=[]){
   const file=readOnly?null:topic?.file;
-  panel.hidden=!topic?.details&&!file;
+  const visual=topic?.visual||null;
+  const acts=(activities||[]).filter(a=>a.topicId===topic?.id||(!topic&&!a.topicId));
+  panel.hidden=!topic?.details&&!file&&!visual&&!acts.length;
   if(panel.hidden){panel.replaceChildren();return;}
-  panel.innerHTML=`<h2 class="eyebrow">Frame details</h2>${topic.details?`<p>${esc(topic.details)}</p>`:''}`;
+  let visualHtml='';
+  if(visual){
+    if(visual.kind==='chart'&&visual.chart)visualHtml=`<div class="present-visual">${renderChartSVG(visual.chart)}</div>`;
+    else if(visual.kind==='map'&&visual.map)visualHtml=`<div class="present-visual">${renderMapSVG(visual.map)}</div>`;
+    else if(visual.dataUrl)visualHtml=`<div class="present-visual"><img src="${esc(visual.dataUrl)}" alt="${esc(visual.alt||visual.name||'')}"></div>`;
+    else if(visual.svg)visualHtml=`<div class="present-visual">${visual.svg}</div>`;
+  }
+  const actHtml=acts.map(a=>renderActivityCard(a,!readOnly)).join('');
+  panel.innerHTML=`<h2 class="eyebrow">Frame details</h2>${topic?.details?`<p>${esc(topic.details)}</p>`:''}${visualHtml}${actHtml}`;
   panel.scrollTop=0;
   if(!file)return;
   const attachment=document.createElement('div');

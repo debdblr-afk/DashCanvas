@@ -2,6 +2,13 @@ export const APP_NAME = 'Canvas Studio';
 export const MB = 1_000_000;
 export const LIMIT = Object.freeze({ presentations:100, topics:60, children:2, title:100, subtitle:300, details:500, notes:2000, position:5000, library:4*MB, import:2*MB, file:100*MB, online:30*MB, onlineDocument:4*MB, history:60 });
 export const THEMES = Object.freeze({ Forest:['#eff3e9','#183e32','#245c48','#d8eea3'], Apricot:['#fff0e6','#643e31','#a84d2f','#ffcba7'], Ocean:['#eaf1f4','#243f51','#365c76','#bfdde7'], Lavender:['#f0edf8','#49375f','#725292','#d8c9ee'], 'Dark circles':['#101f35','#f5f9ff','#9ce0e0','#234c63'] });
+export const MOTION_STYLES = Object.freeze({ glide:'cubic-bezier(.24,.8,.27,1)', zoom:'cubic-bezier(.16,1,.3,1)', gentle:'cubic-bezier(.4,0,.2,1)', linear:'linear', instant:'steps(1)' });
+export const FONT_PAIRINGS = Object.freeze({
+  'Editorial Serif': { heading:"Georgia, 'Times New Roman', serif", body:'Inter, Arial, sans-serif' },
+  'Modern Sans': { heading:"system-ui, -apple-system, 'Segoe UI', sans-serif", body:"system-ui, -apple-system, 'Segoe UI', sans-serif" },
+  'Technical Mono': { heading:"ui-monospace, 'SFMono-Regular', Menlo, monospace", body:'Inter, Arial, sans-serif' },
+  'Classic Humanist': { heading:"'Palatino Linotype', 'Book Antiqua', Palatino, serif", body:"'Trebuchet MS', sans-serif" }
+});
 export const MEDIA = Object.freeze({ jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', webp:'image/webp', gif:'image/gif', mp3:'audio/mpeg', wav:'audio/wav', ogg:'audio/ogg', mp4:'video/mp4', webm:'video/webm', pdf:'application/pdf' });
 export const bytes = (text) => new TextEncoder().encode(text).length;
 export const uid = () => crypto.randomUUID();
@@ -20,11 +27,26 @@ export function validateFile(f){
   return f;
 }
 export function validatePresentation(p){
-  check(exact(p,['id','title','subtitle','theme','starred','created','updated','topics','order']) && validId(p.id) && titleOK(p.title) && txt(p.subtitle,LIMIT.subtitle) && Object.hasOwn(THEMES,p.theme) && typeof p.starred==='boolean' && dateOK(p.created) && dateOK(p.updated) && p.updated>=p.created,'Invalid presentation information.');
+  check(exact(p,['id','title','subtitle','theme','starred','created','updated','topics','order','brand','motion','access','comments','activities','analytics']) && validId(p.id) && titleOK(p.title) && txt(p.subtitle,LIMIT.subtitle) && Object.hasOwn(THEMES,p.theme) && typeof p.starred==='boolean' && dateOK(p.created) && dateOK(p.updated) && p.updated>=p.created,'Invalid presentation information.');
+  if(p.brand!==undefined && p.brand!==null){
+    check(object(p.brand),'Invalid brand kit.');
+    if(p.brand.palette!==undefined) check(Array.isArray(p.brand.palette)&&p.brand.palette.length===4&&p.brand.palette.every(c=>typeof c==='string'&&/^#[0-9a-fA-F]{6}$/.test(c)),'Invalid brand palette.');
+  }
+  if(p.motion!==undefined && p.motion!==null){
+    check(object(p.motion),'Invalid motion settings.');
+  }
+  if(p.access!==undefined && p.access!==null){
+    check(object(p.access)&&(!p.access.mode||['private','view','edit'].includes(p.access.mode)),'Invalid access settings.');
+  }
+  if(p.comments!==undefined) check(Array.isArray(p.comments),'Invalid comments.');
+  if(p.activities!==undefined) check(Array.isArray(p.activities),'Invalid activities.');
+  if(p.analytics!==undefined && p.analytics!==null) check(object(p.analytics),'Invalid analytics.');
   check(Array.isArray(p.topics) && p.topics.length<=LIMIT.topics && Array.isArray(p.order) && p.order.length===p.topics.length,'Invalid topic or order count.');
   const index=new Map(), children=new Map(), fileIds=new Map();
   for (const t of p.topics){
-    check(exact(t,['id','title','details','notes','x','y','width','height','parentId','colour','file','aiGenerated']) && (!Object.hasOwn(t,'aiGenerated')||t.aiGenerated===true) && validId(t.id) && !index.has(t.id) && titleOK(t.title) && txt(t.details,LIMIT.details) && txt(t.notes,LIMIT.notes) && [t.x,t.y].every(v=>Number.isInteger(v)&&v>=0&&v<=LIMIT.position) && (t.parentId===null || validId(t.parentId)) && t.width===(t.parentId===null?400:145) && t.height===(t.parentId===null?280:95) && (t.colour===null || (typeof t.colour==='string' && /^#[0-9a-fA-F]{6}$/.test(t.colour))),'Invalid topic field.');
+    check(exact(t,['id','title','details','notes','x','y','width','height','parentId','colour','file','aiGenerated','visual','transition']) && (!Object.hasOwn(t,'aiGenerated')||t.aiGenerated===true) && validId(t.id) && !index.has(t.id) && titleOK(t.title) && txt(t.details,LIMIT.details) && txt(t.notes,LIMIT.notes) && [t.x,t.y].every(v=>Number.isInteger(v)&&v>=0&&v<=LIMIT.position) && (t.parentId===null || validId(t.parentId)) && t.width===(t.parentId===null?400:145) && t.height===(t.parentId===null?280:95) && (t.colour===null || (typeof t.colour==='string' && /^#[0-9a-fA-F]{6}$/.test(t.colour))),'Invalid topic field.');
+    if(t.visual!==undefined && t.visual!==null) check(object(t.visual),'Invalid visual element.');
+    if(t.transition!==undefined && t.transition!==null) check(object(t.transition),'Invalid topic transition.');
     if(t.file!==undefined && t.file!==null){
       const f=validateFile(t.file),prev=fileIds.get(f.id);
       check(!prev||prev.name===f.name&&prev.type===f.type&&prev.size===f.size,'Attachment metadata must match for the same file ID.');fileIds.set(f.id,f);
@@ -74,7 +96,10 @@ export function clonePresentation(p,{ title=p.title, files=true }={}){
   copy.id=uid(); copy.title=title.slice(0,LIMIT.title); copy.starred=false;
   copy.created=copy.updated=new Date().toISOString();
   copy.topics=copy.topics.map(t=>({...t,id:ids.get(t.id),parentId:t.parentId===null?null:ids.get(t.parentId),file:files?t.file:null}));
-  copy.order=copy.order.map(id=>ids.get(id)); return copy;
+  copy.order=copy.order.map(id=>ids.get(id));
+  if(Array.isArray(copy.comments))copy.comments=copy.comments.map(c=>({...c,id:uid(),topicId:c.topicId?ids.get(c.topicId)||null:null}));
+  if(Array.isArray(copy.activities))copy.activities=copy.activities.map(a=>({...a,id:uid(),topicId:a.topicId?ids.get(a.topicId)||null:null,responses:[]}));
+  return copy;
 }
 export function moveTopic(p,id,x,y){
   const node=p.topics.find(t=>t.id===id); if(!node) return;
@@ -92,8 +117,8 @@ export function duplicateTopic(p,id){
   const children=p.topics.filter(t=>t.parentId===id);
   check(p.topics.length+children.length+1<=LIMIT.topics,'A presentation can have up to 60 topics.');
   const copy=addTopic(p,original.parentId,`${original.title.slice(0,93)} (copy)`,original.details,original.notes);
-  copy.colour=original.colour; copy.file=original.file;if(original.aiGenerated)copy.aiGenerated=true;
-  for(const t of children){const child=addTopic(p,copy.id,t.title,t.details,t.notes);child.colour=t.colour;child.file=t.file;if(t.aiGenerated)child.aiGenerated=true;}
+  copy.colour=original.colour; copy.file=original.file;if(original.aiGenerated)copy.aiGenerated=true;if(original.visual)copy.visual=structuredClone(original.visual);if(original.transition)copy.transition=structuredClone(original.transition);
+  for(const t of children){const child=addTopic(p,copy.id,t.title,t.details,t.notes);child.colour=t.colour;child.file=t.file;if(t.aiGenerated)child.aiGenerated=true;if(t.visual)child.visual=structuredClone(t.visual);if(t.transition)child.transition=structuredClone(t.transition);}
   return copy;
 }
 export function deleteTopic(p,id){

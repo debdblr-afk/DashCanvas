@@ -1,7 +1,15 @@
-import {validatePresentation} from './model.mjs';
+import {encodePresentation,validatePresentation} from './model.mjs';
 import {button,esc,icon} from './ui.mjs';
-
 import {apiURL,dashboardURL} from './routes.mjs';
+import {qrSVG} from './qr.mjs';
+
+export function createStaticShareLink(doc){
+  const stripped={...doc,topics:doc.topics.map(t=>({...t,notes:'',file:null}))};
+  const encoded=encodeURIComponent(encodePresentation(stripped));
+  const url=dashboardURL();
+  url.hash=`view=${encoded}`;
+  return {url:url.href,qrSvg:qrSVG(url.href,200)};
+}
 
 export function createShareLink(online,doc){
   const p={...doc,topics:doc.topics.map(t=>({...t,notes:'',file:null}))};
@@ -35,12 +43,13 @@ export function viewEvents(token,total){
 export function shareDialog(result){
   const options=`${button('Copy JSON','copy','copy-json')}${button('Download JSON','download','export-json')}`;
   if(!result)return {
-    body:'<p>Create an online snapshot anyone with the link can play. Speaker notes and attachments stay private. Edits you make later won’t change this snapshot.</p><p role="status" data-share-status></p>',
-    foot:`${options}${button('Create share link','share','share-create','primary')}`,
+    body:'<p>Create a read-only share link with QR code. Speaker notes and local attachments stay private. Edits you make later won’t change this snapshot.</p><p role="status" data-share-status></p>',
+    foot:`${options}${button('Create static link & QR','share','share-static','primary')}`
   };
-  const {url,qr}=result;
+  const {url,qr,qrSvg}=result;
+  const qrHtml=qrSvg?qrSvg:qr?`<img class="share-qr" src="${esc(qr)}" width="200" height="200" alt="QR code for the read-only presentation">`:'';
   return {
-    body:`<p>Anyone with this link can play this read-only snapshot.</p><label class="field" for="share-url">Share link<input id="share-url" type="url" readonly value="${esc(url)}"></label><img class="share-qr" src="${esc(qr)}" width="200" height="200" alt="QR code for the read-only presentation"><p role="status" data-share-status></p>`,
-    foot:`${options}<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${icon('play')}Open read-only viewer</a>${button('Copy link','copy','share-copy','primary')}`,
+    body:`<p>Anyone with this link can play this read-only snapshot.</p><label class="field" for="share-url">Share link<input id="share-url" type="url" readonly value="${esc(url)}"></label>${qrHtml}<p role="status" data-share-status></p>`,
+    foot:`${options}<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${icon('play')}Open read-only viewer</a>${button('Copy link','copy','share-copy','primary')}`
   };
 }
