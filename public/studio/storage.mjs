@@ -59,3 +59,8 @@ export async function fileURL(id){
   return urls.get(id);
 }
 export function invalidateFileURL(id){const value=urls.get(id);urls.delete(id);value?.then(url=>{if(url)URL.revokeObjectURL(url);});}
+export const CUSTOM_TEMPLATES_KEY='canvas-studio.templates.v1';
+export const BRAND_KIT_KEY='canvas-studio.brandkit.v1';
+export const RELAY_KEY='canvas-studio.relay.v1';
+export function loadJSON(key,fallback){try{const raw=localStorage.getItem(key);return raw?JSON.parse(raw):fallback;}catch{return fallback;}}
+export function saveJSON(key,value){try{localStorage.setItem(key,JSON.stringify(value));return true;}catch{return false;}}
